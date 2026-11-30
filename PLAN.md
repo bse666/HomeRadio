@@ -43,6 +43,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
+| `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 | `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
 
@@ -113,18 +114,19 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 - Stille am Anfang/Ende (aus der Analyse unten) wird übersprungen, damit Überblenden nicht in Stille läuft.
 
 **Passende Übergänge in der Auto-Warteschlange**
-- [ ] Analyse beim Scan, einmal pro Datei, Ergebnis in Tabelle `analysis` (track_id, Version), läuft im
+- [x] Analyse beim Scan, einmal pro Datei, Ergebnis in Tabelle `analysis` (track_id, Version), läuft im
       Hintergrund mit niedriger Priorität und blockiert die Wiedergabe nie. ffmpeg kommt dafür ins Image.
   - Stille am Rand: `silencedetect` → echter Start/Ende des Titels
-  - Lautheit gesamt (EBU R128, `ebur128`) → auch für Lautstärkeausgleich nutzbar
-  - Intro/Outro-Energie: RMS/Lautheit der ersten und letzten 15 s
-  - Tempo (BPM): zuerst aus Tags (`TBPM`), sonst Onset-Autokorrelation auf dem von ffmpeg dekodierten Signal
+  - Umgesetzt (`src/analyzer.js`): ffmpeg dekodiert mono 11 kHz, gespeichert wird nur die Energie je
+    23-ms-Frame. Daraus: Stille am Rand (−50 dB), Lautheit (RMS, noch nicht EBU R128), Energie der ersten
+    und letzten 15 s, Tempo per Onset-Autokorrelation (Tags `TBPM` haben Vorrang).
+  - Abschaltbar mit `HOMERADIO_ANALYSIS=false`; ohne ffmpeg läuft alles wie vorher.
   - Tonart: zuerst aus Tags (`TKEY`/`initialkey`, z. B. von Mixed In Key, Rekordbox), Erkennung im Server später
-- [ ] Bewertung „passt der Übergang A → B“ (0–1):
+- [x] Bewertung „passt der Übergang A → B“ (0–1) in `src/transitions.js`:
   - Tempo: Abstand in %, halbes/doppeltes Tempo zählt als passend (±6 % ideal)
   - Tonart: Camelot-Rad, gleiche Zahl oder ±1 bzw. Dur/Moll-Wechsel gilt als harmonisch
   - Energie: Outro von A zu Intro von B, große Sprünge werden abgewertet
-- [ ] Gewichtung gegen die Sima-Ähnlichkeit: Erst filtern Regeln wie bisher (Verlauf, Künstler-Abstand,
+- [x] Gewichtung gegen die Sima-Ähnlichkeit: Erst filtern Regeln wie bisher (Verlauf, Künstler-Abstand,
       Genre-Filter), dann Rang = 0,6 × Ähnlichkeit + 0,4 × Übergang. Der Regler „Übergänge“ im DJ-Pult
       (aus / normal / DJ-Mix) verschiebt das Gewicht bis 0,3/0,7. Fehlen Analysewerte, zählt nur die Ähnlichkeit.
 

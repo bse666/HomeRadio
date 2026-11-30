@@ -32,6 +32,8 @@ services:
       HOMERADIO_DJ_PIN: ${HOMERADIO_DJ_PIN:-}
       # Ohne Genre-Tag den obersten Ordner als Genre nehmen (Musik/Rock/... → Rock); false = aus
       HOMERADIO_FOLDER_GENRE: ${HOMERADIO_FOLDER_GENRE:-true}
+      # Audio-Analyse für passende Übergänge (läuft im Hintergrund nach dem Scan); false = aus
+      HOMERADIO_ANALYSIS: ${HOMERADIO_ANALYSIS:-true}
       # Minuten zwischen automatischen Scans der Musik, 0 = nur beim Start
       HOMERADIO_SCAN_INTERVAL_MINUTES: ${HOMERADIO_SCAN_INTERVAL_MINUTES:-60}
     volumes:

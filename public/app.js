@@ -415,9 +415,9 @@ const views = {
   },
 
   async dj() {
-    const [s, genres, address] = await Promise.all([api('/queue'), api('/genres'), api('/address')]);
+    const [s, genres, address, stats] = await Promise.all([api('/queue'), api('/genres'), api('/address'), api('/stats')]);
     setState(s);
-    return { html: djHtml(s, genres, address), after: () => bindDj(genres), live: true };
+    return { html: djHtml(s, genres, address, stats.analysis), after: () => bindDj(genres), live: true };
   },
 
   async party() {
@@ -505,7 +505,7 @@ function djQueueHtml(s) {
     ${s.history.length ? `<h2>${t('dj.history')}</h2>${trackRows(s.history.map((h) => h.track), { thumbs: true })}` : ''}`;
 }
 
-function djHtml(s, genres, address) {
+function djHtml(s, genres, address, analysis) {
   const a = s.auto;
   const num = (key, field, min, max) => `<label class="num"><span>${t(key)}</span><input type="number" name="${field}" min="${min}" max="${max}" value="${a[field]}"></label>`;
   const partyUrl = `${address.baseUrl}/wish`;
@@ -520,6 +520,11 @@ function djHtml(s, genres, address) {
           <label class="sel"><span>${t('auto.mode')}</span>
             <select name="mode">${['off', 'track', 'album', 'top', 'genre'].map((m) => `<option value="${m}"${a.mode === m ? ' selected' : ''}>${t(`auto.mode.${m}`)}</option>`).join('')}</select>
           </label>
+          <label class="sel"><span>${t('auto.transitions')}</span>
+            <select name="transitions">${['off', 'normal', 'mix'].map((m) => `<option value="${m}"${a.transitions === m ? ' selected' : ''}>${t(`auto.transitions.${m}`)}</option>`).join('')}</select>
+          </label>
+          <p class="muted small">${analysis?.available === false ? t('auto.analysisOff')
+            : analysis ? `${t('auto.analysis', { done: analysis.done, total: analysis.total })}${analysis.running ? ` · ${t('auto.analysisRunning')}` : ''}` : ''}</p>
           ${num('auto.queueLength', 'queueLength', 1, 20)}
           ${num('auto.tracksToAdd', 'tracksToAdd', 1, 20)}
           ${num('auto.historyHours', 'historyHours', 0, 720)}
@@ -563,7 +568,7 @@ function bindDj() {
   $('#auto-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const body = Object.fromEntries(['mode', 'queueLength', 'tracksToAdd', 'historyHours', 'artistGap'].map((k) => [k, f.get(k)]));
+    const body = Object.fromEntries(['mode', 'transitions', 'queueLength', 'tracksToAdd', 'historyHours', 'artistGap'].map((k) => [k, f.get(k)]));
     body.genres = f.getAll('genres');
     body.singleAlbum = f.has('singleAlbum');
     await api('/queue/auto', { method: 'PUT', body });

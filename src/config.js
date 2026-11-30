@@ -21,6 +21,9 @@ export function loadConfig(env = process.env) {
     djPin: env.HOMERADIO_DJ_PIN || '',
     // Use the top-level folder as genre when a file has no genre tag
     folderGenre: !/^(0|false|no|off)$/i.test(env.HOMERADIO_FOLDER_GENRE || ''),
+    // Background audio analysis for smoother transitions (needs ffmpeg)
+    analysis: !/^(0|false|no|off)$/i.test(env.HOMERADIO_ANALYSIS || ''),
+    ffmpeg: env.HOMERADIO_FFMPEG || 'ffmpeg',
     scanIntervalMin: Number(env.HOMERADIO_SCAN_INTERVAL_MINUTES ?? 60),
   };
 }

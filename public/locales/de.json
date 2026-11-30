@@ -117,5 +117,12 @@
   "login.hint": "Dieser Bereich ist geschützt. Gib die PIN ein, die in HOMERADIO_DJ_PIN festgelegt ist.",
   "login.pin": "PIN",
   "login.submit": "Entsperren",
-  "login.wrong": "Falsche PIN."
+  "login.wrong": "Falsche PIN.",
+  "auto.transitions": "Übergänge",
+  "auto.transitions.off": "Egal, nur Ähnlichkeit",
+  "auto.transitions.normal": "Gute Übergänge bevorzugen",
+  "auto.transitions.mix": "DJ-Mix: Übergänge zählen am meisten",
+  "auto.analysis": "Analyse: {done} von {total} Titeln",
+  "auto.analysisRunning": "läuft",
+  "auto.analysisOff": "Analyse aus: ffmpeg nicht gefunden oder HOMERADIO_ANALYSIS=false."
 }

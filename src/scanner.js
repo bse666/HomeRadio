@@ -10,7 +10,7 @@ export const AUDIO_EXT = new Map([
   ['.aif', 'audio/aiff'], ['.wma', 'audio/x-ms-wma'],
 ]);
 // Bump when the way tags are read changes, so the next scan re-reads every file once.
-const SCAN_VERSION = 2;
+const SCAN_VERSION = 3;
 const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'albumart'];
 const COVER_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
@@ -80,10 +80,10 @@ export class Scanner {
       setAlbumYear: db.prepare('UPDATE albums SET year = ? WHERE id = ? AND year IS NULL'),
       setCover: db.prepare('UPDATE albums SET cover = ? WHERE id = ?'),
       insTrack: db.prepare(`INSERT INTO tracks
-        (path, mtime, size, title, artist, album_id, genre, year, track_no, disc_no, duration, mime)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+        (path, mtime, size, title, artist, album_id, genre, year, track_no, disc_no, duration, mime, tag_bpm, tag_key)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
       updTrack: db.prepare(`UPDATE tracks SET mtime = ?, size = ?, title = ?, artist = ?, album_id = ?,
-        genre = ?, year = ?, track_no = ?, disc_no = ?, duration = ?, mime = ? WHERE id = ?`),
+        genre = ?, year = ?, track_no = ?, disc_no = ?, duration = ?, mime = ?, tag_bpm = ?, tag_key = ? WHERE id = ?`),
       allPaths: db.prepare('SELECT id, path FROM tracks'),
       delTrack: db.prepare('DELETE FROM tracks WHERE id = ?'),
       orphanAlbums: db.prepare('SELECT id, cover FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)'),
@@ -172,6 +172,7 @@ export class Scanner {
       title, artist, album.id, genre, year,
       c.trackNumber ?? null, c.discNumber ?? null,
       meta.format.duration ?? null, AUDIO_EXT.get(ext.toLowerCase()),
+      Number(c.bpm) > 0 ? Number(c.bpm) : null, clean(c.key) || null,
     ];
     if (existing) {
       this.q.updTrack.run(st.mtimeMs, st.size, ...values, existing.id);

@@ -226,3 +226,5 @@ body.guest { padding-bottom: 24px; }
 body.guest main { max-width: 640px; }
 .login { max-width: 360px; margin: 0 auto; display: grid; gap: 12px; }
 .login input { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.1rem; text-align: center; }
+
+.small { font-size: .85rem; }

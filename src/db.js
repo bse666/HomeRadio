@@ -51,6 +51,21 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE INDEX IF NOT EXISTS history_played ON history(played_at);
 CREATE INDEX IF NOT EXISTS history_track ON history(track_id);
 
+-- Background audio analysis for transitions (src/analyzer.js). mtime ties it to the file version.
+CREATE TABLE IF NOT EXISTS analysis (
+  track_id    INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  version     INTEGER NOT NULL,
+  mtime       REAL NOT NULL,
+  duration    REAL,
+  start_sec   REAL,   -- first non-silent moment
+  end_sec     REAL,   -- last non-silent moment
+  loudness_db REAL,
+  intro_db    REAL,   -- energy of the first 15 s
+  outro_db    REAL,   -- energy of the last 15 s
+  bpm         REAL,
+  error       TEXT
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -68,6 +83,10 @@ export function openDb(file) {
 
 /** Upgrades data written by older versions. Safe to run on every start. */
 function migrate(db) {
+  const trackCols = db.prepare('PRAGMA table_info(tracks)').all().map((c) => c.name);
+  if (!trackCols.includes('tag_bpm')) db.exec('ALTER TABLE tracks ADD COLUMN tag_bpm REAL');
+  if (!trackCols.includes('tag_key')) db.exec('ALTER TABLE tracks ADD COLUMN tag_key TEXT');
+
   // 0.1 stored German placeholders for missing tags; the UI now translates English ones.
   // 0.1 separated album keys with NUL, which node:sqlite cuts off when reading; use the unit separator.
   // SQLite's replace() stops at NUL, so cut the blob around the separator instead.

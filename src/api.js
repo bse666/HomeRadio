@@ -40,7 +40,7 @@ function readJson(req, limit = 64 * 1024) {
 const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
-export function createApi({ db, scanner, coverDir, addresses, queue, language = 'de', auth = new DjAuth() }) {
+export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth() }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -169,12 +169,12 @@ export function createApi({ db, scanner, coverDir, addresses, queue, language = 
         (SELECT COUNT(*) FROM albums) AS albums,
         (SELECT COUNT(DISTINCT artist ${NOCASE}) FROM albums) AS artists,
         (SELECT COUNT(DISTINCT genre ${NOCASE}) FROM tracks) AS genres`).get();
-      json(res, 200, { ...row, scan: scanner.status });
+      json(res, 200, { ...row, scan: scanner.status, analysis: analyzer?.status ?? null });
     }],
 
     ['GET', /^\/api\/scan$/, (req, res) => json(res, 200, scanner.status)],
     ['POST', /^\/api\/scan$/, (req, res) => {
-      scanner.scan().catch(() => {});
+      scanner.scan().then(() => analyzer?.run()).catch(() => {});
       json(res, 202, scanner.status);
     }],
 

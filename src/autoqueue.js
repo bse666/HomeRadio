@@ -1,6 +1,9 @@
 // Offline auto queue in the spirit of mpd-sima: when the queue runs low, pick tracks
 // that fit the last played one, using only the local library (genre, artist, decade)
 // and the play history. See PLAN.md for the options and their mpd-sima counterparts.
+// With audio analysis (src/analyzer.js) it also prefers tracks that follow the previous one
+// smoothly (tempo, key, energy at the seam), see src/transitions.js.
+import { transitionFit, TRANSITION_WEIGHT } from './transitions.js';
 
 export const AUTO_DEFAULTS = {
   mode: 'track',          // off | track | album | top | genre
@@ -11,6 +14,7 @@ export const AUTO_DEFAULTS = {
   genres: [],             // only pick from these genres, empty = all (sima: genre filter)
   blockedArtists: [],     // never pick these artists
   singleAlbum: true,      // album mode: skip compilations/various artists (sima: single_album)
+  transitions: 'normal',  // off | normal | mix: how much smooth transitions count against similarity
 };
 
 const VARIOUS = /^(various( artists)?|va|diverse( interpreten)?|compilation|sampler)$/i;
@@ -27,6 +31,7 @@ export function normalizeAutoSettings(input = {}) {
     genres: Array.isArray(s.genres) ? s.genres.map(String).filter(Boolean) : [],
     blockedArtists: Array.isArray(s.blockedArtists) ? s.blockedArtists.map(String).filter(Boolean) : [],
     singleAlbum: s.singleAlbum !== false,
+    transitions: s.transitions in TRANSITION_WEIGHT ? s.transitions : AUTO_DEFAULTS.transitions,
   };
 }
 
@@ -71,9 +76,16 @@ export class AutoQueue {
     const blockedArtists = new Set(settings.blockedArtists.map((a) => a.toLowerCase()));
     const genreOk = (g) => !settings.genres.length || settings.genres.some((x) => x.toLowerCase() === g.toLowerCase());
 
-    const all = this.db.prepare(`SELECT t.id, t.artist, t.genre, t.year, t.album_id AS albumId, a.artist AS albumArtist
-      FROM tracks t JOIN albums a ON a.id = t.album_id`).all()
+    const all = this.db.prepare(`SELECT t.id, t.artist, t.genre, t.year, t.album_id AS albumId, a.artist AS albumArtist,
+        t.disc_no AS discNo, t.track_no AS trackNo,
+        COALESCE(t.tag_bpm, an.bpm) AS bpm, t.tag_key AS key, an.intro_db AS introDb, an.outro_db AS outroDb
+      FROM tracks t JOIN albums a ON a.id = t.album_id LEFT JOIN analysis an ON an.track_id = t.id`).all()
       .filter((t) => genreOk(t.genre) && !blockedArtists.has(t.artist.toLowerCase()));
+
+    const seedFeatures = seed ? this.db.prepare(`SELECT COALESCE(t.tag_bpm, an.bpm) AS bpm, t.tag_key AS key,
+      an.intro_db AS introDb, an.outro_db AS outroDb FROM tracks t LEFT JOIN analysis an ON an.track_id = t.id
+      WHERE t.id = ?`).get(seed.id) : null;
+    const weight = TRANSITION_WEIGHT[settings.transitions] ?? 0;
 
     const fresh = (t) => !blockedTracks.has(t.id);
     const artistFresh = (t) => !recentArtists.has(t.artist.toLowerCase());
@@ -87,8 +99,14 @@ export class AutoQueue {
       if (t.artist.toLowerCase() === seed.artist.toLowerCase()) s -= 1; // prefer other artists, like sima
       return s;
     };
+    // Final rank 0..1: similarity, blended with how well the track follows the seed when known.
+    const rank = (t) => {
+      const sim = Math.max(0, Math.min(1, (score(t) + 1) / 5));
+      const fit = weight && seedFeatures ? transitionFit(seedFeatures, t) : null;
+      return fit == null ? sim : (1 - weight) * sim + weight * fit;
+    };
 
-    if (settings.mode === 'album') return this.#album(all, seed, score, fresh, recentArtists, settings);
+    if (settings.mode === 'album') return this.#album(all, rank, fresh, recentArtists, settings);
 
     let pool = all.filter(fresh);
     if (settings.mode === 'genre' && seed) pool = pool.filter((t) => t.genre.toLowerCase() === seed.genre.toLowerCase());
@@ -100,9 +118,9 @@ export class AutoQueue {
         .map((r) => [r.track_id, r.n]));
       pool = pool.filter((t) => counts.has(t.id));
       if (!pool.length) return this.suggest({ ...settings, mode: 'track' }, seedId, recentIds);
-      pool = shuffle(pool, this.random).sort((a, b) => score(b) - score(a) || counts.get(b.id) - counts.get(a.id));
+      pool = shuffle(pool, this.random).sort((a, b) => rank(b) - rank(a) || counts.get(b.id) - counts.get(a.id));
     } else {
-      pool = shuffle(pool, this.random).sort((a, b) => score(b) - score(a));
+      pool = shuffle(pool, this.random).sort((a, b) => rank(b) - rank(a));
     }
 
     // Take the best tracks, at most one per artist and skipping recently heard artists when possible.
@@ -121,16 +139,18 @@ export class AutoQueue {
     return picked;
   }
 
-  #album(all, seed, score, fresh, recentArtists, settings) {
+  #album(all, rank, fresh, recentArtists, settings) {
     const albums = new Map();
+    const order = (t) => (t.discNo ?? 0) * 1000 + (t.trackNo ?? 999);
     for (const t of all) {
       if (settings.singleAlbum && VARIOUS.test(t.albumArtist)) continue;
-      const a = albums.get(t.albumId) ?? { id: t.albumId, artist: t.albumArtist, tracks: [], score: -Infinity, fresh: true };
-      a.tracks.push(t);
-      a.score = Math.max(a.score, score(t));
+      const a = albums.get(t.albumId) ?? { id: t.albumId, artist: t.albumArtist, first: t, fresh: true };
+      if (order(t) < order(a.first)) a.first = t;
       if (!fresh(t)) a.fresh = false;
       albums.set(t.albumId, a);
     }
+    // the album's opening track decides how well it follows
+    for (const a of albums.values()) a.score = rank(a.first);
     let candidates = [...albums.values()].filter((a) => a.fresh && !recentArtists.has(a.artist.toLowerCase()));
     if (!candidates.length) candidates = [...albums.values()].filter((a) => a.fresh);
     if (!candidates.length) return [];

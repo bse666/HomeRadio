@@ -117,5 +117,12 @@
   "login.hint": "This area is protected. Enter the PIN set in HOMERADIO_DJ_PIN.",
   "login.pin": "PIN",
   "login.submit": "Unlock",
-  "login.wrong": "Wrong PIN."
+  "login.wrong": "Wrong PIN.",
+  "auto.transitions": "Transitions",
+  "auto.transitions.off": "Ignore, similarity only",
+  "auto.transitions.normal": "Prefer smooth transitions",
+  "auto.transitions.mix": "DJ mix: transitions count most",
+  "auto.analysis": "Analysis: {done} of {total} tracks",
+  "auto.analysisRunning": "running",
+  "auto.analysisOff": "Analysis off: ffmpeg not found or HOMERADIO_ANALYSIS=false."
 }

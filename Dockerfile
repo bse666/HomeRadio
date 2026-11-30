@@ -5,6 +5,9 @@ ENV NODE_ENV=production \
     HOMERADIO_MUSIC_DIR=/music \
     HOMERADIO_DATA_DIR=/data
 
+# ffmpeg decodes files for the transition analysis (HOMERADIO_ANALYSIS=false turns it off)
+RUN apk add --no-cache ffmpeg
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

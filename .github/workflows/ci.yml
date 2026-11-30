@@ -22,6 +22,31 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Builds the image on pull requests too (amd64 only, not pushed), so a broken Dockerfile shows up before merging
+  image-check:
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: homeradio:ci
+      - name: Container starts and is healthy
+        run: |
+          docker run -d --name hr -p 8420:8420 homeradio:ci
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8420/api/health && break
+            sleep 1
+          done
+          curl -fs http://localhost:8420/api/health
+          docker exec hr ffmpeg -version | head -1
+          docker logs hr
+
   image:
     needs: test
     if: github.event_name == 'push'
