@@ -1,5 +1,16 @@
 # HomeRadio
 
+**Self-hosted radio for your home server.** HomeRadio turns your own music library into
+genre stations: it scans your music folder (tags and cover art), sorts it by genre, artist
+and album, and plays it as an endless mix, controllable from the phone's lock screen.
+It runs as a single small Docker container (Node.js + SQLite) and is used as a
+Progressive Web App, so it can be installed on the home screen and played to a HomePod via AirPlay.
+Planned: podcasts, internet radio, scheduled programming, a DJ panel, a party mode and an
+mpd-sima-style auto queue. Sibling project of [HomeTV](https://github.com/bse666/hometv).
+
+---
+
+
 Self-hosted Radio für den Heimserver: eigene Musik nach Genre, Künstler und Album,
 Genre-Endlos-Mix, Steuerung vom Sperrbildschirm – als PWA im Browser oder auf dem Homescreen.
 
