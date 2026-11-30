@@ -147,6 +147,19 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
 .player.playing .icon-btn.play .i-pause { display: block; }
 @media (max-width: 520px) { .np-time { display: none; } }
 
+/* live radio: no seek bar, a badge instead of the time */
+.player.live .seek { visibility: hidden; }
+.player.live .np-time { color: var(--accent); font-weight: 700; letter-spacing: .05em; }
+.card.station { position: relative; padding: 0; }
+.card.station .station-play { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
+.card.station .icon-btn { position: absolute; top: 6px; right: 6px; background: var(--surface); color: var(--text); }
+.card.station.current .t1 { color: var(--accent); }
+.station-logo { object-fit: contain; background: #fff; }
+.radio-manual { margin-top: 24px; }
+.radio-manual summary { cursor: pointer; font-weight: 600; }
+.stack { display: grid; gap: 8px; max-width: 480px; margin-top: 12px; }
+.stack input { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+
 /* device volume: inline on wide screens, a pop-up above the button on phones */
 .vol { position: relative; display: flex; align-items: center; }
 .vol[hidden] { display: none; }

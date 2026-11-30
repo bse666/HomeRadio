@@ -5,6 +5,7 @@ import { renderSVG } from 'uqr';
 import { TRACK_COLS } from './queue.js';
 import { DjAuth } from './auth.js';
 import { appVersion } from './version.js';
+import { Radio } from './radio.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
 
@@ -41,7 +42,8 @@ function readJson(req, limit = 64 * 1024) {
 const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
-export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion() }) {
+export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion(),
+  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }) }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -135,6 +137,35 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['POST', /^\/api\/queue\/(\d+)\/approve$/, (req, res, url, [, id]) => { queue.approve(Number(id)); json(res, 200, queue.snapshot()); }],
     ['POST', /^\/api\/queue\/(\d+)\/reject$/, (req, res, url, [, id]) => { queue.reject(Number(id)); json(res, 200, queue.snapshot()); }],
     ['DELETE', /^\/api\/queue\/(\d+)$/, (req, res, url, [, id]) => { queue.remove(Number(id)); json(res, 200, queue.snapshot()); }],
+    // ----- internet radio -----
+    ['GET', /^\/api\/radio$/, (req, res) => json(res, 200, radio.list())],
+    ['POST', /^\/api\/radio$/, async (req, res) => json(res, 201, await radio.add(await readJson(req, 8192)))],
+    ['GET', /^\/api\/radio\/search$/, async (req, res, url) => {
+      const p = url.searchParams;
+      json(res, 200, await radio.search({ q: p.get('q') || '', tag: p.get('tag') || '', country: p.get('country') || '' }));
+    }],
+    ['DELETE', /^\/api\/radio\/(\d+)$/, (req, res, url, [, id]) => {
+      radio.remove(Number(id));
+      if (queue.radio?.id === Number(id)) queue.stopRadio();
+      json(res, 200, radio.list());
+    }],
+    ['POST', /^\/api\/radio\/(\d+)\/play$/, (req, res, url, [, id]) => {
+      queue.playRadio(radio.get(Number(id)));
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/radio\/stop$/, (req, res) => { queue.stopRadio(); json(res, 200, queue.snapshot()); }],
+    ['GET', /^\/api\/radio\/(\d+)\/stream$/, async (req, res, url, [, id]) => {
+      const sid = Number(id);
+      const s = await radio.stream(sid, { onTitle: (title) => queue.setRadioTitle(sid, title) });
+      // browsers know audio/aac, not the Shoutcast name audio/aacp
+      const type = s.contentType.replace(/aacp/i, 'aac').split(';')[0];
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      if (req.method === 'HEAD') { s.close(); return res.end(); }
+      res.on('close', s.close);
+      s.body.on('error', () => res.destroy());
+      s.body.pipe(res);
+    }],
+
     ['PUT', /^\/api\/queue\/auto$/, async (req, res) => json(res, 200, queue.setAuto(await readJson(req)))],
     ['PUT', /^\/api\/party$/, async (req, res) => json(res, 200, queue.setParty(await readJson(req)))],
 

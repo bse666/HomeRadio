@@ -66,6 +66,21 @@ CREATE TABLE IF NOT EXISTS analysis (
   error       TEXT
 );
 
+-- Internet radio stations (src/radio.js); uuid = radio-browser.info station id when added from the catalogue
+CREATE TABLE IF NOT EXISTS stations (
+  id       INTEGER PRIMARY KEY,
+  name     TEXT NOT NULL,
+  url      TEXT NOT NULL,
+  homepage TEXT,
+  favicon  TEXT,
+  tags     TEXT,
+  country  TEXT,
+  codec    TEXT,
+  bitrate  INTEGER,
+  uuid     TEXT UNIQUE,
+  added_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

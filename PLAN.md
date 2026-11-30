@@ -65,7 +65,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `GET /api/stats`, `/api/genres`, `/api/artists?genre=`, `/api/albums?genre=&artist=`, `/api/albums/:id`,
 `/api/albums/:id/cover`, `/api/tracks?genre=&artist=&shuffle=1&limit=`, `/api/search?q=`,
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
-`GET /api/config`, `GET /api/version`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
+`GET /api/config`, `GET /api/version`, `GET|POST /api/radio`, `GET /api/radio/search`, `POST /api/radio/:id/play`, `POST /api/radio/stop`, `GET /api/radio/:id/stream`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
@@ -78,7 +78,13 @@ und später für AirPlay/OwnTone und Podcast-Links.
 - [x] Oberfläche Deutsch/Englisch (i18n), Code auf Englisch
 - [x] Port 8420, variable Adresse wie HomeTV, M3U-Playlist
 - [ ] Podcasts per RSS abonnieren, neue Folgen laden, Fortschritt merken
-- [ ] Internetradio-Sender (Stream-URLs, optional Katalog radio-browser.info)
+- [x] Internetradio (`src/radio.js`, Tab „Radio“): Sender speichern (Tabelle `stations`), Suche im Katalog
+      radio-browser.info (Server fragt mit User-Agent `HomeRadio/<Version>`, mehrere Spiegel), eigene
+      Stream-Adressen inkl. .pls/.m3u. Wiedergabe über den Server-Proxy `/api/radio/:id/stream` (geht auch
+      bei http-Sendern hinter https, eigener HTTP/1.0-Client, weil Node „ICY 200 OK“ ablehnt). ICY-Titel
+      („StreamTitle“) landen im Queue-Snapshot (`radio.title`) und damit auf allen Geräten. Läuft ein Sender,
+      wartet die Warteschlange; Weiter/Zurück oder ein neuer Titel kehren zu ihr zurück.
+      Offen: Sender im Party-Modus/auf der Wunschseite anzeigen, Sender in Programmplan/Wecker.
 
 ### Automatische Warteschlange (à la mpd-sima)
 Wenn die Warteschlange fast leer ist, passende Titel nachfüllen statt aufzuhören.
