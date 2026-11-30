@@ -101,6 +101,33 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 - [x] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
       Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
 
+### Übergänge: Überblenden und passende Titelwahl
+**Überblenden (Crossfade)**
+- [ ] Im Browser: zwei `<audio>`-Elemente im Wechsel; ab „Ende minus Überblendzeit“ startet der nächste
+      Titel, Lautstärke per Web-Audio-`GainNode` (1–12 s einstellbar, 0 = aus). Bei 0 lückenlos:
+      nächsten Titel vorladen und am `ended` ohne Netzwerkpause starten.
+- Einschränkung iPhone/iPad: Safari ignoriert `audio.volume`; Web Audio geht, kann aber im Hintergrund und
+  auf dem Sperrbildschirm aussetzen. Deshalb auf iOS standardmäßig nur lückenlos, Überblenden als Option
+  „experimentell“. Zuverlässiges Überblenden für HomePods kommt mit dem serverseitigen Stream (AirPlay,
+  ffmpeg mischt die Übergänge), siehe Weg 2.
+- Stille am Anfang/Ende (aus der Analyse unten) wird übersprungen, damit Überblenden nicht in Stille läuft.
+
+**Passende Übergänge in der Auto-Warteschlange**
+- [ ] Analyse beim Scan, einmal pro Datei, Ergebnis in Tabelle `analysis` (track_id, Version), läuft im
+      Hintergrund mit niedriger Priorität und blockiert die Wiedergabe nie. ffmpeg kommt dafür ins Image.
+  - Stille am Rand: `silencedetect` → echter Start/Ende des Titels
+  - Lautheit gesamt (EBU R128, `ebur128`) → auch für Lautstärkeausgleich nutzbar
+  - Intro/Outro-Energie: RMS/Lautheit der ersten und letzten 15 s
+  - Tempo (BPM): zuerst aus Tags (`TBPM`), sonst Onset-Autokorrelation auf dem von ffmpeg dekodierten Signal
+  - Tonart: zuerst aus Tags (`TKEY`/`initialkey`, z. B. von Mixed In Key, Rekordbox), Erkennung im Server später
+- [ ] Bewertung „passt der Übergang A → B“ (0–1):
+  - Tempo: Abstand in %, halbes/doppeltes Tempo zählt als passend (±6 % ideal)
+  - Tonart: Camelot-Rad, gleiche Zahl oder ±1 bzw. Dur/Moll-Wechsel gilt als harmonisch
+  - Energie: Outro von A zu Intro von B, große Sprünge werden abgewertet
+- [ ] Gewichtung gegen die Sima-Ähnlichkeit: Erst filtern Regeln wie bisher (Verlauf, Künstler-Abstand,
+      Genre-Filter), dann Rang = 0,6 × Ähnlichkeit + 0,4 × Übergang. Der Regler „Übergänge“ im DJ-Pult
+      (aus / normal / DJ-Mix) verschiebt das Gewicht bis 0,3/0,7. Fehlen Analysewerte, zählt nur die Ähnlichkeit.
+
 ### Zonen
 - [ ] Mehrere **Zonen** (z. B. Wohnzimmer, Küche, Party), jede mit eigener Warteschlange, eigener
       Auto-Queue-Einstellung und eigenem Ausgabegerät; später je Zone ein HomePod (AirPlay vom Server).
