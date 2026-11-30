@@ -1,9 +1,13 @@
-// HomeRadio – PWA-Oberfläche (ohne Build-Schritt, reines ES-Modul)
+// HomeRadio web app: plain ES modules, no build step.
+// The play queue lives on the server (see src/queue.js); every open page follows it through
+// server-sent events. The device that pressed play is the "output" and plays the audio.
+import { initI18n, t, tText, raw, lang, LANGUAGES, setLanguage, applyI18n } from './i18n.js';
 
 const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const view = $('#view');
 
-// ---------- Hilfsfunktionen ----------
+// ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const enc = encodeURIComponent;
 const fmtTime = (s) => {
@@ -14,8 +18,12 @@ const fmtTime = (s) => {
   const sec = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
+// The scanner stores these placeholders; show them translated.
+const artistName = (a) => (a === 'Unknown Artist' ? tText('unknown.artist') : a);
+const genreName = (g) => (g === 'Unknown Genre' ? tText('unknown.genre') : g);
+
 const hue = (str) => [...String(str)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-// Dunkle, gesättigte Verläufe: weiße Schrift bleibt gut lesbar
+// Dark, saturated gradients so white text stays readable
 const hueBg = (str) => {
   const h = hue(str);
   return `background: linear-gradient(135deg, hsl(${h} 55% 26%), hsl(${(h + 40) % 360} 55% 18%))`;
@@ -28,141 +36,143 @@ function art(albumId, hasCover, label, cls = 'art') {
   return `<div class="${cls} ph" style="${hueBg(label)}" aria-hidden="true">${esc(initials(label))}</div>`;
 }
 
-async function api(path, opts) {
-  const res = await fetch(`/api${path}`, opts);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
+  if (!res.ok) throw Object.assign(new Error(data?.error || res.statusText), { status: res.status });
+  return data;
 }
 
-// ---------- Player ----------
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// ---------- shared queue ----------
+const queue = {
+  state: null,
+  play: (trackIds, start = 0) => api('/queue/play', { method: 'POST', body: { trackIds, start } }).then(setState),
+  add: (trackIds, where = 'end') => api('/queue/add', { method: 'POST', body: { trackIds, where } }).then(setState),
+  next: (from) => api('/queue/next', { method: 'POST', body: { from } }).then(setState),
+  prev: (from) => api('/queue/prev', { method: 'POST', body: { from } }).then(setState),
+};
+
+function setState(s) {
+  if (!s || (queue.state && s.version < queue.state.version)) return;
+  queue.state = s;
+  player.sync();
+  if (['dj', 'party'].includes(currentRoute())) refreshLiveView();
+}
+
+function connectEvents() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('queue', (e) => setState(JSON.parse(e.data)));
+  // EventSource reconnects by itself; after a server restart versions start at 0 again
+  es.addEventListener('open', () => { if (queue.state) queue.state.version = -1; });
+}
+
+// ---------- player ----------
 const audio = $('#audio');
 const playerEl = $('#player');
-const STORAGE_KEY = 'homeradio.player';
+const OUTPUT_KEY = 'homeradio.output';
+const POS_KEY = 'homeradio.position';
 
 const player = {
-  queue: [],
-  index: -1,
-  radio: null, // { genre } für Endlos-Genre-Mix
-  loadingMore: false,
+  loadedItem: null,
+  get isOutput() { return localStorage.getItem(OUTPUT_KEY) === '1'; },
+  set isOutput(v) { localStorage.setItem(OUTPUT_KEY, v ? '1' : '0'); },
+  get current() { return queue.state?.current ?? null; },
 
-  get current() { return this.queue[this.index]; },
-
-  play(tracks, start = 0, { radio = null } = {}) {
-    if (!tracks.length) return;
-    this.queue = tracks.slice();
-    this.radio = radio;
-    this.load(start, true);
-  },
-
-  enqueue(tracks) {
-    this.queue.push(...tracks);
-    if (this.index < 0) this.load(0, true);
-    this.save();
-    if (location.hash === '#/queue') route();
-  },
-
-  load(i, autoplay, position = 0) {
-    if (i < 0 || i >= this.queue.length) return;
-    this.index = i;
-    const t = this.current;
-    audio.src = `/api/tracks/${t.id}/stream`;
-    if (position) audio.addEventListener('loadedmetadata', () => { audio.currentTime = position; }, { once: true });
-    if (autoplay) audio.play().catch(() => {});
+  /** Called on every queue change: follow the server's current item. */
+  sync() {
+    const cur = this.current;
     this.render();
+    if (!this.isOutput) return;
+    if (!cur) {
+      if (this.loadedItem) { audio.pause(); audio.removeAttribute('src'); this.loadedItem = null; }
+      return;
+    }
+    if (cur.id !== this.loadedItem) {
+      this.load(cur, this.autoplay || !audio.paused);
+      this.autoplay = false;
+    }
+  },
+
+  load(item, autoplay) {
+    this.loadedItem = item.id;
+    audio.src = `/api/tracks/${item.track.id}/stream`;
+    const saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    if (saved?.item === item.id && saved.position > 1) {
+      audio.addEventListener('loadedmetadata', () => { audio.currentTime = saved.position; }, { once: true });
+    }
+    if (autoplay) audio.play().catch(() => {});
     this.updateMediaSession();
-    this.save();
-    this.maybeExtendRadio();
-    document.querySelectorAll('[data-track-id]').forEach((el) => {
-      el.classList.toggle('current', Number(el.dataset.trackId) === t.id);
-    });
   },
 
   toggle() {
     if (!this.current) return;
-    if (audio.paused) audio.play().catch(() => {}); else audio.pause();
-  },
-  next() {
-    if (this.index + 1 < this.queue.length) this.load(this.index + 1, true);
-    else if (this.radio) this.maybeExtendRadio(true);
-  },
-  prev() {
-    if (audio.currentTime > 4 || this.index === 0) audio.currentTime = 0;
-    else this.load(this.index - 1, true);
+    if (!this.isOutput) {
+      this.isOutput = true;
+      this.loadedItem = null;
+      this.autoplay = true;
+      this.sync();
+      return;
+    }
+    if (this.loadedItem !== this.current.id) this.load(this.current, true);
+    else if (audio.paused) audio.play().catch(() => {});
+    else audio.pause();
   },
 
-  async maybeExtendRadio(playAfter = false) {
-    if (!this.radio || this.loadingMore || this.queue.length - this.index > 3) return;
-    this.loadingMore = true;
-    try {
-      const recent = new Set(this.queue.slice(-30).map((t) => t.id));
-      const q = this.radio.genre ? `genre=${enc(this.radio.genre)}&` : '';
-      let more = await api(`/tracks?${q}shuffle=1&limit=50`);
-      const fresh = more.filter((t) => !recent.has(t.id));
-      if (fresh.length) more = fresh;
-      this.queue.push(...more);
-      // Warteschlange nicht endlos wachsen lassen
-      if (this.index > 200) { this.queue.splice(0, 100); this.index -= 100; }
-      this.save();
-      if (playAfter) this.load(this.index + 1, true);
-    } catch (e) {
-      console.warn('Genre-Mix konnte nicht nachladen', e);
-    } finally {
-      this.loadingMore = false;
-    }
+  /** Starts playback on this device for a queue change the user just made here. */
+  async start(promise) {
+    this.isOutput = true;
+    this.autoplay = true;
+    try { await promise; } catch (e) { console.warn(e); }
+  },
+
+  next() { if (this.current) queue.next(this.current.id); },
+  prev() {
+    if (this.isOutput && audio.currentTime > 4) { audio.currentTime = 0; return; }
+    queue.prev(this.current?.id ?? null);
   },
 
   render() {
-    const t = this.current;
-    playerEl.hidden = !t;
-    if (!t) return;
-    $('#np-title').textContent = t.title;
-    $('#np-artist').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
+    const item = this.current;
+    playerEl.hidden = !item;
+    document.body.classList.toggle('has-player', !!item);
+    if (!item) { document.title = 'HomeRadio'; return; }
+    const tr = item.track;
+    $('#np-title').textContent = tr.title;
+    $('#np-artist').textContent = [artistName(tr.artist), tr.album].filter(Boolean).join(' · ');
+    $('#np-remote').hidden = this.isOutput;
     const img = $('#np-cover');
-    if (t.hasCover) { img.src = coverUrl(t.albumId); img.style.visibility = ''; }
-    else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
-    document.title = `${t.title} – HomeRadio`;
+    if (tr.hasCover) { img.src = coverUrl(tr.albumId); img.style.visibility = ''; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
+    document.title = `${tr.title} – HomeRadio`;
+    this.updateMediaSession();
   },
 
   updateMediaSession() {
     if (!('mediaSession' in navigator) || !this.current) return;
-    const t = this.current;
-    const artwork = t.hasCover
-      ? [{ src: new URL(coverUrl(t.albumId), location.href).href, sizes: '512x512' }]
+    const tr = this.current.track;
+    const artwork = tr.hasCover
+      ? [{ src: new URL(coverUrl(tr.albumId), location.href).href, sizes: '512x512' }]
       : [{ src: new URL('/icons/icon-512.png', location.href).href, sizes: '512x512', type: 'image/png' }];
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.title, artist: t.artist, album: this.radio?.genre ? `${t.album} · ${this.radio.genre}-Mix` : t.album, artwork,
-    });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: tr.title, artist: artistName(tr.artist), album: tr.album, artwork });
   },
 
   updatePosition() {
-    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
-    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    if (!navigator.mediaSession?.setPositionState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
     try {
-      navigator.mediaSession.setPositionState({
-        duration: audio.duration, playbackRate: audio.playbackRate,
-        position: Math.min(audio.currentTime, audio.duration),
-      });
-    } catch { /* ältere Browser */ }
-  },
-
-  save() {
-    try {
-      const start = Math.max(0, this.index - 50);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        queue: this.queue.slice(start, start + 300), index: this.index - start,
-        position: audio.currentTime || 0, radio: this.radio,
-      }));
-    } catch { /* Speicher voll oder privat */ }
-  },
-
-  restore() {
-    try {
-      const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (!s?.queue?.length) return;
-      this.queue = s.queue;
-      this.radio = s.radio;
-      this.load(Math.min(s.index, s.queue.length - 1), false, s.position);
-    } catch { /* ignorieren */ }
+      navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(audio.currentTime, audio.duration) });
+    } catch { /* older browsers */ }
   },
 };
 
@@ -179,298 +189,485 @@ seek.addEventListener('change', () => {
 
 let lastSave = 0;
 audio.addEventListener('timeupdate', () => {
-  if (!seeking && Number.isFinite(audio.duration) && audio.duration > 0) {
-    seek.value = Math.round((audio.currentTime / audio.duration) * 1000);
-  }
+  if (!seeking && Number.isFinite(audio.duration) && audio.duration > 0) seek.value = Math.round((audio.currentTime / audio.duration) * 1000);
   $('#np-time').textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
-  if (Date.now() - lastSave > 5000) { lastSave = Date.now(); player.save(); player.updatePosition(); }
+  if (Date.now() - lastSave > 5000) {
+    lastSave = Date.now();
+    localStorage.setItem(POS_KEY, JSON.stringify({ item: player.loadedItem, position: audio.currentTime }));
+    player.updatePosition();
+  }
 });
-audio.addEventListener('play', () => {
-  playerEl.classList.add('playing');
-  $('#btn-play').setAttribute('aria-label', 'Pause');
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-});
-audio.addEventListener('pause', () => {
-  playerEl.classList.remove('playing');
-  $('#btn-play').setAttribute('aria-label', 'Abspielen');
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
-  player.save();
-});
+const setPlaying = (on) => {
+  playerEl.classList.toggle('playing', on);
+  $('#btn-play').setAttribute('aria-label', tText(on ? 'player.pause' : 'player.play'));
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
+};
+audio.addEventListener('play', () => setPlaying(true));
+audio.addEventListener('pause', () => setPlaying(false));
 audio.addEventListener('loadedmetadata', () => player.updatePosition());
-audio.addEventListener('ended', () => player.next());
+audio.addEventListener('ended', () => {
+  localStorage.removeItem(POS_KEY);
+  player.autoplay = true;
+  player.next();
+});
 audio.addEventListener('error', () => {
-  // Defekte Datei überspringen statt hängen zu bleiben
-  if (player.current) setTimeout(() => player.next(), 500);
+  // skip broken files instead of getting stuck
+  if (player.isOutput && player.current && audio.getAttribute('src')) setTimeout(() => { player.autoplay = true; player.next(); }, 800);
 });
 
 if ('mediaSession' in navigator) {
-  const ms = navigator.mediaSession;
   const handlers = {
-    play: () => audio.play(),
+    play: () => player.toggle(),
     pause: () => audio.pause(),
     previoustrack: () => player.prev(),
-    nexttrack: () => player.next(),
+    nexttrack: () => { player.autoplay = true; player.next(); },
     seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); },
     seekforward: (d) => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 10)); },
-    seekto: (d) => { if (d.fastSeek && audio.fastSeek) audio.fastSeek(d.seekTime); else audio.currentTime = d.seekTime; player.updatePosition(); },
+    seekto: (d) => { audio.currentTime = d.seekTime; player.updatePosition(); },
   };
   for (const [action, fn] of Object.entries(handlers)) {
-    try { ms.setActionHandler(action, fn); } catch { /* nicht unterstützt */ }
+    try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported */ }
   }
 }
 
-// ---------- Ansichten ----------
-function trackRows(tracks, { showArtist = true, numbers = true, thumbs = false } = {}) {
-  return `<ul class="list">${tracks.map((t, i) => `
-    <li><button class="row${player.current?.id === t.id ? ' current' : ''}" data-play-index="${i}" data-track-id="${t.id}">
-      ${thumbs ? art(t.albumId, t.hasCover, t.album, 'thumb art') : `<span class="no">${numbers ? (t.trackNo ?? i + 1) : ''}</span>`}
-      <span class="main"><div>${esc(t.title)}</div>${showArtist ? `<div class="sub">${esc(t.artist)}${thumbs ? ` · ${esc(t.album)}` : ''}</div>` : ''}</span>
-      <span class="dur">${t.duration ? fmtTime(t.duration) : ''}</span>
-    </button></li>`).join('')}</ul>`;
+// ---------- shared view pieces ----------
+const ICON = {
+  next: '<svg viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 5h12v2H3zm0 5h8v2H3zm13-3 6 4-6 4z"/></svg>',
+  add: '<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="m12 7-6 6 1.4 1.4L12 9.8l4.6 4.6L18 13z"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="m12 17 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 11z"/></svg>',
+  remove: '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  ok: '<svg viewBox="0 0 24 24"><path d="m9 16.2-3.5-3.5L4 14.2l5 5 11-11-1.4-1.4z"/></svg>',
+};
+const iconBtn = (icon, label, attrs) => `<button class="icon-btn small" aria-label="${esc(tText(label))}" title="${esc(tText(label))}" ${attrs}>${ICON[icon]}</button>`;
+
+function trackRows(tracks, { showArtist = true, numbers = true, thumbs = false, actions = true } = {}) {
+  const curId = player.current?.track.id;
+  return `<ul class="list">${tracks.map((tr, i) => `
+    <li class="track${curId === tr.id ? ' current' : ''}">
+      <button class="row" data-play-index="${i}">
+        ${thumbs ? art(tr.albumId, tr.hasCover, tr.album, 'thumb art') : `<span class="no">${numbers ? (tr.trackNo ?? i + 1) : ''}</span>`}
+        <span class="main"><div>${esc(tr.title)}</div>${showArtist ? `<div class="sub">${esc(artistName(tr.artist))}${thumbs ? ` · ${esc(tr.album)}` : ''}</div>` : ''}</span>
+        <span class="dur">${tr.duration ? fmtTime(tr.duration) : ''}</span>
+      </button>
+      ${actions ? `<span class="row-actions">${iconBtn('next', 'track.next', `data-next="${tr.id}"`)}${iconBtn('add', 'track.append', `data-append="${tr.id}"`)}</span>` : ''}
+    </li>`).join('')}</ul>`;
 }
 
 function bindTrackRows(tracks) {
-  view.querySelectorAll('[data-play-index]').forEach((el) => {
-    el.addEventListener('click', () => player.play(tracks, Number(el.dataset.playIndex)));
-  });
+  $$('[data-play-index]', view).forEach((el) => el.addEventListener('click', () => player.start(queue.play(tracks.map((x) => x.id), Number(el.dataset.playIndex)))));
+  $$('[data-next]', view).forEach((el) => el.addEventListener('click', () => queue.add([Number(el.dataset.next)], 'next').then(() => flash(el))));
+  $$('[data-append]', view).forEach((el) => el.addEventListener('click', () => queue.add([Number(el.dataset.append)]).then(() => flash(el))));
+}
+
+function flash(el) {
+  el.classList.add('done');
+  setTimeout(() => el.classList.remove('done'), 900);
 }
 
 const albumCards = (albums) => `<div class="grid">${albums.map((a) => `
   <a class="card" href="#/album/${a.id}">
     ${art(a.id, a.hasCover, a.title)}
     <div class="t1">${esc(a.title)}</div>
-    <div class="t2">${esc(a.artist)}${a.year ? ` · ${a.year}` : ''}</div>
+    <div class="t2">${esc(artistName(a.artist))}${a.year ? ` · ${a.year}` : ''}</div>
   </a>`).join('')}</div>`;
 
 const genreTiles = (genres) => `<div class="tiles">${genres.map((g) => `
   <a class="tile" href="#/genre/${enc(g.name)}" style="${hueBg(g.name)}">
-    <b>${esc(g.name)}</b><span>${g.albumCount} Alben · ${g.trackCount} Titel</span>
+    <b>${esc(genreName(g.name))}</b><span>${t('count.albumsTracks', { albums: g.albumCount, tracks: g.trackCount })}</span>
   </a>`).join('')}</div>`;
+
+const artistChips = (artists) => `<div class="chips">${artists.map((a) => `<a class="chip" href="#/artist/${enc(a.name)}">${esc(artistName(a.name))}</a>`).join('')}</div>`;
+
+/** Starts an endless station: one random track, then the auto queue keeps going. */
+async function startStation(genre) {
+  await api('/queue/auto', { method: 'PUT', body: genre ? { mode: 'genre', genres: [genre] } : { mode: 'track', genres: [] } });
+  const [first] = await api(`/tracks?${genre ? `genre=${enc(genre)}&` : ''}shuffle=1&limit=1`);
+  if (first) await player.start(queue.play([first.id]));
+}
 
 function emptyLibrary(stats) {
   const running = stats.scan?.running;
   return `<div class="empty">
-    <h1>${running ? 'Bibliothek wird eingelesen …' : 'Noch keine Musik gefunden'}</h1>
-    <p>${running ? `${stats.scan.scanned} Dateien geprüft.` : 'Setze <code>MUSIC_DIR</code> in der Compose-Datei auf deinen Musikordner und starte den Container neu.'}</p>
-    <button class="btn primary" data-action="scan">Jetzt neu einlesen</button>
+    <h1>${t(running ? 'library.scanning' : 'library.empty')}</h1>
+    <p>${running ? t('library.scanned', { n: stats.scan.scanned }) : t('library.emptyHint')}</p>
+    <button class="btn primary" data-action="scan">${t('library.rescan')}</button>
   </div>`;
 }
 
-function bindActions() {
-  view.querySelectorAll('[data-action="scan"]').forEach((b) => b.addEventListener('click', async () => {
+function bindCommon() {
+  $$('[data-action="scan"]', view).forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
-    b.textContent = 'Wird eingelesen …';
+    b.textContent = tText('library.rescanning');
     await api('/scan', { method: 'POST' });
     const poll = setInterval(async () => {
-      const s = await api('/scan');
-      if (!s.running) { clearInterval(poll); route(); }
+      if (!(await api('/scan')).running) { clearInterval(poll); route(); }
     }, 1500);
   }));
+  $$('[data-station]', view).forEach((b) => b.addEventListener('click', () => startStation(b.dataset.station || null)));
 }
 
+// ---------- views ----------
 const views = {
   async home() {
     const [stats, genres] = await Promise.all([api('/stats'), api('/genres')]);
     if (!stats.tracks) return emptyLibrary(stats);
     return `
-      <h1>Hallo!</h1>
-      <p class="muted">${stats.tracks} Titel · ${stats.albums} Alben · ${stats.artists} Künstler · ${stats.genres} Genres</p>
-      <div class="actions">
-        <button class="btn primary" data-radio="">Alles zufällig (Endlos-Mix)</button>
-        <button class="btn" data-action="scan">Neu einlesen</button>
-      </div>
-      <h2>Genre-Sender</h2>
+      <h1>${t('home.hello')}</h1>
+      <p class="muted">${t('home.stats', stats)}</p>
+      <div class="actions"><button class="btn primary" data-station="">${t('home.shuffleAll')}</button></div>
+      <h2>${t('home.stations')}</h2>
       ${genreTiles(genres)}`;
   },
 
   async genres() {
     const genres = await api('/genres');
-    return `<h1>Genres</h1>${genres.length ? genreTiles(genres) : '<p class="empty">Keine Genres.</p>'}`;
+    return `<h1>${t('nav.genres')}</h1>${genres.length ? genreTiles(genres) : `<p class="empty">${t('library.none')}</p>`}`;
   },
 
   async genre(name) {
-    const [artists, albums] = await Promise.all([
-      api(`/artists?genre=${enc(name)}`), api(`/albums?genre=${enc(name)}`),
-    ]);
+    const [artists, albums] = await Promise.all([api(`/artists?genre=${enc(name)}`), api(`/albums?genre=${enc(name)}`)]);
     return `
-      <h1>${esc(name)}</h1>
-      <div class="actions"><button class="btn primary" data-radio="${esc(name)}">${esc(name)}-Sender starten</button></div>
-      <h2>Künstler</h2>
-      <div class="chips">${artists.map((a) => `<a class="chip" href="#/artist/${enc(a.name)}">${esc(a.name)}</a>`).join('')}</div>
-      <h2>Alben</h2>${albumCards(albums)}`;
+      <h1>${esc(genreName(name))}</h1>
+      <div class="actions"><button class="btn primary" data-station="${esc(name)}">${t('genre.start', { genre: genreName(name) })}</button></div>
+      <h2>${t('nav.artists')}</h2>${artistChips(artists)}
+      <h2>${t('nav.albums')}</h2>${albumCards(albums)}`;
   },
 
   async artists() {
     const artists = await api('/artists');
-    return `<h1>Künstler</h1><ul class="list">${artists.map((a) => `
+    return `<h1>${t('nav.artists')}</h1><ul class="list">${artists.map((a) => `
       <li><a class="row" href="#/artist/${enc(a.name)}">
         ${art(a.coverAlbumId, !!a.coverAlbumId, a.name, 'thumb art')}
-        <span class="main"><div>${esc(a.name)}</div><div class="sub">${a.albumCount} Alben · ${a.trackCount} Titel</div></span>
+        <span class="main"><div>${esc(artistName(a.name))}</div><div class="sub">${t('count.albumsTracks', { albums: a.albumCount, tracks: a.trackCount })}</div></span>
       </a></li>`).join('')}</ul>`;
   },
 
   async artist(name) {
     const albums = await api(`/albums?artist=${enc(name)}`);
-    return `
-      <h1>${esc(name)}</h1>
-      <div class="actions"><button class="btn primary" data-shuffle-artist="${esc(name)}">Zufällig abspielen</button></div>
-      ${albumCards(albums)}`;
+    return {
+      html: `<h1>${esc(artistName(name))}</h1>
+        <div class="actions"><button class="btn primary" data-shuffle-artist>${t('artist.shuffle')}</button></div>
+        ${albumCards(albums)}`,
+      after() {
+        $('[data-shuffle-artist]', view).addEventListener('click', async () => {
+          const tracks = await api(`/tracks?artist=${enc(name)}&shuffle=1&limit=500`);
+          player.start(queue.play(tracks.map((x) => x.id)));
+        });
+      },
+    };
   },
 
   async albums() {
     const albums = await api('/albums');
-    return `<h1>Alben</h1>${albums.length ? albumCards(albums) : '<p class="empty">Keine Alben.</p>'}`;
+    return `<h1>${t('nav.albums')}</h1>${albums.length ? albumCards(albums) : `<p class="empty">${t('library.none')}</p>`}`;
   },
 
   async album(id) {
     const a = await api(`/albums/${Number(id)}`);
-    const total = a.tracks.reduce((s, t) => s + (t.duration || 0), 0);
+    const total = a.tracks.reduce((s, x) => s + (x.duration || 0), 0);
+    const ids = a.tracks.map((x) => x.id);
     return {
       html: `
         <div class="album-head">
           ${art(a.id, a.hasCover, a.title)}
           <div class="meta">
             <h1>${esc(a.title)}</h1>
-            <p class="muted"><a href="#/artist/${enc(a.artist)}">${esc(a.artist)}</a>${a.year ? ` · ${a.year}` : ''} · ${a.trackCount} Titel${total ? ` · ${fmtTime(total)}` : ''}</p>
+            <p class="muted"><a href="#/artist/${enc(a.artist)}">${esc(artistName(a.artist))}</a>${a.year ? ` · ${a.year}` : ''} · ${t('album.tracks', { n: a.trackCount })}${total ? ` · ${fmtTime(total)}` : ''}</p>
           </div>
         </div>
         <div class="actions">
-          <button class="btn primary" data-play-all>Abspielen</button>
-          <button class="btn" data-shuffle-all>Zufällig</button>
-          <button class="btn" data-enqueue-all>Anhängen</button>
+          <button class="btn primary" data-all="play">${t('album.play')}</button>
+          <button class="btn" data-all="shuffle">${t('album.shuffle')}</button>
+          <button class="btn" data-all="next">${t('album.next')}</button>
+          <button class="btn" data-all="append">${t('album.append')}</button>
         </div>
-        ${trackRows(a.tracks, { showArtist: a.tracks.some((t) => t.artist !== a.artist) })}`,
+        ${trackRows(a.tracks, { showArtist: a.tracks.some((x) => x.artist !== a.artist) })}`,
       tracks: a.tracks,
+      after() {
+        const act = {
+          play: () => player.start(queue.play(ids)),
+          shuffle: () => player.start(queue.play(shuffle(ids))),
+          next: () => queue.add(ids, 'next'),
+          append: () => queue.add(ids),
+        };
+        $$('[data-all]', view).forEach((b) => b.addEventListener('click', () => act[b.dataset.all]().then(() => flash(b))));
+      },
     };
   },
 
   async search(q) {
     const r = await api(`/search?q=${enc(q)}`);
-    if (!r.artists.length && !r.albums.length && !r.tracks.length) return `<p class="empty">Nichts gefunden für „${esc(q)}“.</p>`;
+    if (!r.artists.length && !r.albums.length && !r.tracks.length) return `<p class="empty">${t('search.none', { q })}</p>`;
     return {
       html: `
-        <h1>Suche: ${esc(q)}</h1>
-        ${r.artists.length ? `<h2>Künstler</h2><div class="chips">${r.artists.map((a) => `<a class="chip" href="#/artist/${enc(a.name)}">${esc(a.name)}</a>`).join('')}</div>` : ''}
-        ${r.albums.length ? `<h2>Alben</h2>${albumCards(r.albums)}` : ''}
-        ${r.tracks.length ? `<h2>Titel</h2>${trackRows(r.tracks, { thumbs: true })}` : ''}`,
+        <h1>${t('search.title', { q })}</h1>
+        ${r.artists.length ? `<h2>${t('nav.artists')}</h2>${artistChips(r.artists)}` : ''}
+        ${r.albums.length ? `<h2>${t('nav.albums')}</h2>${albumCards(r.albums)}` : ''}
+        ${r.tracks.length ? `<h2>${t('nav.tracks')}</h2>${trackRows(r.tracks, { thumbs: true })}` : ''}`,
       tracks: r.tracks,
     };
   },
 
+  async dj() {
+    const [s, genres, address] = await Promise.all([api('/queue'), api('/genres'), api('/address')]);
+    setState(s);
+    return { html: djHtml(s, genres, address), after: () => bindDj(genres), live: true };
+  },
+
+  async party() {
+    const s = await api('/queue');
+    setState(s);
+    return { html: partyHtml(s), after: bindParty, live: true };
+  },
+
   async settings() {
     const [a, stats] = await Promise.all([api('/address'), api('/stats')]);
-    const sourceText = {
-      env: 'aus HOMERADIO_BASE_URL (Compose-Datei)',
-      saved: 'hier gespeichert',
-      proxy: 'vom Reverse-Proxy übernommen',
-      request: 'automatisch aus der Adresse dieser Seite',
-    }[a.source];
+    const link = `<a class="link" href="/playlist.m3u">${esc(a.baseUrl)}/playlist.m3u</a>`;
     return {
       html: `
-        <h1>Einstellungen</h1>
-        <h2>Adresse für andere Geräte</h2>
-        <p class="muted">Playlists und später AirPlay brauchen eine Adresse, die andere Geräte im Netz erreichen, nie <code>localhost</code>.</p>
-        <p>Aktuell: <b>${esc(a.baseUrl)}</b> <span class="muted">(${esc(sourceText)})</span></p>
-        ${a.loopback ? `<p class="warn">Diese Adresse funktioniert nur auf dem Server selbst. Trage die Adresse des NAS ein, z. B. <code>http://192.168.1.10:8420</code>.</p>` : ''}
-        ${a.fromEnv ? '<p class="muted">HOMERADIO_BASE_URL ist gesetzt und hat Vorrang vor dem Feld unten.</p>' : ''}
+        <h1>${t('settings.title')}</h1>
+        <h2>${t('settings.language')}</h2>
+        <div class="chips">${Object.entries(LANGUAGES).map(([code, name]) => `<button class="chip${code === lang ? ' active' : ''}" data-lang="${code}">${name}</button>`).join('')}</div>
+        <h2>${t('settings.address')}</h2>
+        <p class="muted">${t('settings.addressHint')}</p>
+        <p>${t('settings.current')}: <b>${esc(a.baseUrl)}</b> <span class="muted">(${t(`settings.source.${a.source}`)})</span></p>
+        ${a.loopback ? `<p class="warn">${t('settings.loopback')}</p>` : ''}
+        ${a.fromEnv ? `<p class="muted">${t('settings.envWins')}</p>` : ''}
         <form class="field" id="address-form">
-          <input type="text" id="address" inputmode="url" placeholder="http://192.168.1.10:8420" value="${esc(a.saved)}" aria-label="Adresse">
-          <button class="btn primary" type="submit">Speichern</button>
+          <input type="text" id="address" inputmode="url" placeholder="http://192.168.1.10:8420" value="${esc(a.saved)}" aria-label="${esc(tText('settings.address'))}">
+          <button class="btn primary" type="submit">${t('settings.save')}</button>
         </form>
         <p id="address-msg" class="muted" role="status"></p>
-        <h2>Playlist</h2>
-        <p class="muted">Für VLC und andere Player: <a class="link" href="/playlist.m3u">${esc(a.baseUrl)}/playlist.m3u</a> (mit <code>?genre=Rock</code> oder <code>&amp;shuffle=1</code> filterbar).</p>
-        <h2>Bibliothek</h2>
-        <p class="muted">${stats.tracks} Titel · zuletzt eingelesen: ${stats.scan.lastRun ? new Date(stats.scan.lastRun).toLocaleString('de-DE') : 'noch nie'}</p>
-        <button class="btn" data-action="scan">Jetzt neu einlesen</button>`,
+        <h2>${t('settings.playlist')}</h2>
+        <p class="muted">${t('settings.playlistHint', { link: raw(link) })}</p>
+        <h2>${t('settings.library')}</h2>
+        <p class="muted">${t('settings.lastScan', { tracks: stats.tracks, when: stats.scan.lastRun ? new Date(stats.scan.lastRun).toLocaleString(lang) : tText('settings.never') })}</p>
+        <button class="btn" data-action="scan">${t('library.rescan')}</button>`,
       after() {
+        $$('[data-lang]', view).forEach((b) => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
         $('#address-form').addEventListener('submit', async (e) => {
           e.preventDefault();
-          const msg = $('#address-msg');
           try {
-            const res = await fetch('/api/address', {
-              method: 'PUT', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ baseUrl: $('#address').value }),
-            });
-            const body = await res.json();
-            if (!res.ok) throw new Error(body.error);
+            await api('/address', { method: 'PUT', body: { baseUrl: $('#address').value } });
             route();
           } catch (err) {
-            msg.textContent = err.message;
+            $('#address-msg').textContent = err.message;
           }
         });
       },
     };
   },
-
-  async queue() {
-    if (!player.queue.length) return '<p class="empty">Die Warteschlange ist leer.</p>';
-    const upcoming = player.queue.slice(player.index);
-    return {
-      html: `<h1>Warteschlange</h1>
-        ${player.radio ? `<p class="muted">Endlos-Mix: ${esc(player.radio.genre || 'Alle Genres')}</p>` : ''}
-        ${trackRows(upcoming, { thumbs: true })}`,
-      onPlay: (i) => player.load(player.index + i, true),
-    };
-  },
 };
 
-function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
+// ---------- DJ panel ----------
+function sourceBadge(item) {
+  if (item.source === 'auto') return `<span class="badge">${t('source.auto')}</span>`;
+  if (item.source === 'wish') return `<span class="badge wish">${t('source.wish', { name: item.requestedBy })}</span>`;
+  return '';
 }
+
+function queueRow(item, i, total) {
+  const tr = item.track;
+  return `<li class="track" data-item="${item.id}">
+    <button class="row" data-jump="${item.id}" title="${esc(tText('dj.playNow'))}">
+      ${art(tr.albumId, tr.hasCover, tr.album, 'thumb art')}
+      <span class="main"><div>${esc(tr.title)}</div><div class="sub">${esc(artistName(tr.artist))} · ${esc(tr.album)} ${sourceBadge(item)}</div></span>
+      <span class="dur">${tr.duration ? fmtTime(tr.duration) : ''}</span>
+    </button>
+    <span class="row-actions">
+      ${iconBtn('up', 'dj.up', `data-move="${item.id}" data-to="${i - 1}" ${i === 0 ? 'disabled' : ''}`)}
+      ${iconBtn('down', 'dj.down', `data-move="${item.id}" data-to="${i + 1}" ${i === total - 1 ? 'disabled' : ''}`)}
+      ${iconBtn('remove', 'dj.remove', `data-remove="${item.id}"`)}
+    </span>
+  </li>`;
+}
+
+function djQueueHtml(s) {
+  const cur = s.current;
+  return `
+    <h2>${t('dj.nowPlaying')}</h2>
+    ${cur ? `<div class="now">${art(cur.track.albumId, cur.track.hasCover, cur.track.album, 'thumb art')}
+      <div class="main"><div><b>${esc(cur.track.title)}</b></div><div class="sub">${esc(artistName(cur.track.artist))} · ${esc(cur.track.album)} ${sourceBadge(cur)}</div></div></div>`
+    : `<p class="muted">${t('dj.nothing')}</p>`}
+    ${s.pending.length ? `<h2>${t('dj.wishes')}</h2><ul class="list">${s.pending.map((w) => `
+      <li class="track"><span class="row static">${art(w.track.albumId, w.track.hasCover, w.track.album, 'thumb art')}
+        <span class="main"><div>${esc(w.track.title)}</div><div class="sub">${esc(artistName(w.track.artist))} ${sourceBadge(w)}</div></span></span>
+        <span class="row-actions">${iconBtn('ok', 'dj.approve', `data-approve="${w.id}"`)}${iconBtn('remove', 'dj.reject', `data-reject="${w.id}"`)}</span>
+      </li>`).join('')}</ul>` : ''}
+    <div class="section-head"><h2>${t('dj.upcoming')}</h2>${s.upcoming.length ? `<button class="btn" data-clear>${t('dj.clear')}</button>` : ''}</div>
+    ${s.upcoming.length ? `<ul class="list">${s.upcoming.map((it, i) => queueRow(it, i, s.upcoming.length)).join('')}</ul>` : `<p class="muted">${t('dj.emptyQueue')}</p>`}
+    ${s.history.length ? `<h2>${t('dj.history')}</h2>${trackRows(s.history.map((h) => h.track), { thumbs: true })}` : ''}`;
+}
+
+function djHtml(s, genres, address) {
+  const a = s.auto;
+  const num = (key, field, min, max) => `<label class="num"><span>${t(key)}</span><input type="number" name="${field}" min="${min}" max="${max}" value="${a[field]}"></label>`;
+  const partyUrl = `${address.baseUrl}/#/party`;
+  return `
+    <h1>${t('dj.title')}</h1>
+    <div class="dj">
+      <section id="dj-queue">${djQueueHtml(s)}</section>
+      <aside>
+        <form id="auto-form" class="panel">
+          <h2>${t('auto.title')}</h2>
+          <p class="muted">${t('auto.hint')}</p>
+          <label class="sel"><span>${t('auto.mode')}</span>
+            <select name="mode">${['off', 'track', 'album', 'top', 'genre'].map((m) => `<option value="${m}"${a.mode === m ? ' selected' : ''}>${t(`auto.mode.${m}`)}</option>`).join('')}</select>
+          </label>
+          ${num('auto.queueLength', 'queueLength', 1, 20)}
+          ${num('auto.tracksToAdd', 'tracksToAdd', 1, 20)}
+          ${num('auto.historyHours', 'historyHours', 0, 720)}
+          ${num('auto.artistGap', 'artistGap', 0, 50)}
+          <fieldset><legend>${t('auto.genres')}</legend><div class="chips">
+            ${genres.map((g) => `<label class="chip check"><input type="checkbox" name="genres" value="${esc(g.name)}"${a.genres.some((x) => x.toLowerCase() === g.name.toLowerCase()) ? ' checked' : ''}> ${esc(genreName(g.name))}</label>`).join('')}
+          </div></fieldset>
+          <label class="check"><input type="checkbox" name="singleAlbum"${a.singleAlbum ? ' checked' : ''}> ${t('auto.singleAlbum')}</label>
+          <div class="actions"><button class="btn primary" type="submit">${t('auto.save')}</button><span class="muted" id="auto-msg" role="status"></span></div>
+        </form>
+        <form id="party-form" class="panel">
+          <h2>${t('party.settings')}</h2>
+          <label class="check"><input type="checkbox" name="enabled"${s.party.enabled ? ' checked' : ''}> ${t('party.enabled')}</label>
+          <label class="check"><input type="checkbox" name="approval"${s.party.approval ? ' checked' : ''}> ${t('party.approval')}</label>
+          <label class="num"><span>${t('party.max')}</span><input type="number" name="maxWishesPerGuest" min="1" max="50" value="${s.party.maxWishesPerGuest}"></label>
+          <p class="muted">${t('party.link', { url: raw(`<a class="link" href="#/party">${esc(partyUrl)}</a>`) })}</p>
+        </form>
+      </aside>
+    </div>`;
+}
+
+function bindDjQueue() {
+  const box = $('#dj-queue');
+  if (!box) return;
+  const call = (path, method = 'POST', body) => api(path, { method, body }).then(setState).catch((e) => console.warn(e));
+  $$('[data-jump]', box).forEach((b) => b.addEventListener('click', () => player.start(call(`/queue/${b.dataset.jump}/play`))));
+  $$('[data-move]', box).forEach((b) => b.addEventListener('click', () => call(`/queue/${b.dataset.move}/move`, 'POST', { index: Number(b.dataset.to) })));
+  $$('[data-remove]', box).forEach((b) => b.addEventListener('click', () => call(`/queue/${b.dataset.remove}`, 'DELETE')));
+  $$('[data-approve]', box).forEach((b) => b.addEventListener('click', () => call(`/queue/${b.dataset.approve}/approve`)));
+  $$('[data-reject]', box).forEach((b) => b.addEventListener('click', () => call(`/queue/${b.dataset.reject}/reject`)));
+  $('[data-clear]', box)?.addEventListener('click', () => call('/queue/clear'));
+  const history = queue.state?.history.map((h) => h.track) ?? [];
+  $$('[data-play-index]', box).forEach((el) => el.addEventListener('click', () => player.start(queue.play([history[Number(el.dataset.playIndex)].id]))));
+  $$('[data-next]', box).forEach((el) => el.addEventListener('click', () => queue.add([Number(el.dataset.next)], 'next')));
+  $$('[data-append]', box).forEach((el) => el.addEventListener('click', () => queue.add([Number(el.dataset.append)])));
+}
+
+function bindDj() {
+  bindDjQueue();
+  $('#auto-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = Object.fromEntries(['mode', 'queueLength', 'tracksToAdd', 'historyHours', 'artistGap'].map((k) => [k, f.get(k)]));
+    body.genres = f.getAll('genres');
+    body.singleAlbum = f.has('singleAlbum');
+    await api('/queue/auto', { method: 'PUT', body });
+    $('#auto-msg').textContent = tText('auto.saved');
+  });
+  $('#party-form').addEventListener('change', (e) => {
+    const f = new FormData(e.currentTarget);
+    api('/party', { method: 'PUT', body: { enabled: f.has('enabled'), approval: f.has('approval'), maxWishesPerGuest: Number(f.get('maxWishesPerGuest')) } });
+  });
+}
+
+// ---------- party page ----------
+const GUEST_KEY = 'homeradio.guest';
+
+function partyNowHtml(s) {
+  const cur = s.current;
+  const next = s.upcoming.slice(0, 5);
+  return `
+    ${cur ? `<div class="party-now">${art(cur.track.albumId, cur.track.hasCover, cur.track.album, 'party-cover art')}
+      <div><div class="party-title">${esc(cur.track.title)}</div><div class="party-artist">${esc(artistName(cur.track.artist))}</div>
+      ${cur.source === 'wish' ? `<div class="badge wish">${t('source.wish', { name: cur.requestedBy })}</div>` : ''}</div></div>`
+    : `<p class="muted">${t('dj.nothing')}</p>`}
+    ${next.length ? `<h2>${t('party.next')}</h2><ol class="party-next">${next.map((it) => `<li><b>${esc(it.track.title)}</b> · ${esc(artistName(it.track.artist))} ${it.source === 'wish' ? sourceBadge(it) : ''}</li>`).join('')}</ol>` : ''}`;
+}
+
+function partyHtml(s) {
+  return `
+    <div id="party-now">${partyNowHtml(s)}</div>
+    <section class="panel party-wish">
+      <h2>${t('party.wishTitle')}</h2>
+      ${s.party.enabled ? `
+        <input type="text" id="guest" placeholder="${esc(tText('party.name'))}" aria-label="${esc(tText('party.name'))}" value="${esc(localStorage.getItem(GUEST_KEY) || '')}" maxlength="40">
+        <input type="search" id="wish-q" placeholder="${esc(tText('party.searchHint'))}" aria-label="${esc(tText('party.searchHint'))}">
+        <p id="wish-msg" role="status"></p>
+        <ul class="list" id="wish-results"></ul>` : `<p class="muted">${t('party.off')}</p>`}
+    </section>`;
+}
+
+function bindParty() {
+  const q = $('#wish-q');
+  if (!q) return;
+  let timer;
+  q.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const term = q.value.trim();
+      const box = $('#wish-results');
+      if (term.length < 2) { box.innerHTML = ''; return; }
+      const r = await api(`/search?q=${enc(term)}`);
+      box.innerHTML = r.tracks.slice(0, 20).map((tr) => `
+        <li class="track"><span class="row static">${art(tr.albumId, tr.hasCover, tr.album, 'thumb art')}
+          <span class="main"><div>${esc(tr.title)}</div><div class="sub">${esc(artistName(tr.artist))}</div></span></span>
+          <span class="row-actions"><button class="btn primary" data-wish="${tr.id}">${t('track.wish')}</button></span></li>`).join('');
+      $$('[data-wish]', box).forEach((b) => b.addEventListener('click', async () => {
+        const guest = $('#guest').value.trim();
+        localStorage.setItem(GUEST_KEY, guest);
+        const msg = $('#wish-msg');
+        try {
+          const res = await api('/wishes', { method: 'POST', body: { trackId: Number(b.dataset.wish), guest } });
+          msg.className = 'ok';
+          msg.textContent = tText(res.pending ? 'party.sentPending' : 'party.sent');
+          b.disabled = true;
+        } catch (err) {
+          msg.className = 'warn';
+          msg.textContent = [403, 409, 429].includes(err.status) ? tText(`party.error.${err.status}`) : err.message;
+        }
+      }));
+    }, 250);
+  });
+}
+
+/** Re-renders only the live parts of the DJ and party pages, keeping form input intact. */
+function refreshLiveView() {
+  const s = queue.state;
+  if (!s) return;
+  if ($('#dj-queue')) { $('#dj-queue').innerHTML = djQueueHtml(s); bindDjQueue(); }
+  if ($('#party-now')) $('#party-now').innerHTML = partyNowHtml(s);
+}
+
+// ---------- router ----------
+const currentRoute = () => location.hash.replace(/^#\/?/, '').split('/')[0] || 'home';
 
 async function route() {
   const hash = location.hash.replace(/^#\/?/, '');
   const [name, ...rest] = hash.split('/');
   const arg = rest.length ? decodeURIComponent(rest.join('/')) : undefined;
-  const key = name || 'home';
-  const fn = views[key] || views.home;
-
+  const key = views[name] ? name : 'home';
   const tab = { genre: 'genres', artist: 'artists', album: 'albums', search: '' }[key] ?? key;
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+  $$('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+  document.body.classList.toggle('party-mode', key === 'party');
 
   try {
-    const out = await fn(arg);
+    const out = await views[key](arg);
     const r = typeof out === 'string' ? { html: out } : out;
     view.innerHTML = r.html;
-    if (r.onPlay) {
-      view.querySelectorAll('[data-play-index]').forEach((el) => el.addEventListener('click', () => r.onPlay(Number(el.dataset.playIndex))));
-    } else if (r.tracks) {
-      bindTrackRows(r.tracks);
-    }
-    if (r.tracks) {
-      $('[data-play-all]', view)?.addEventListener('click', () => player.play(r.tracks));
-      $('[data-shuffle-all]', view)?.addEventListener('click', () => player.play(shuffle(r.tracks)));
-      $('[data-enqueue-all]', view)?.addEventListener('click', () => player.enqueue(r.tracks));
-    }
-    view.querySelectorAll('[data-radio]').forEach((b) => b.addEventListener('click', async () => {
-      const genre = b.dataset.radio || null;
-      const tracks = await api(`/tracks?${genre ? `genre=${enc(genre)}&` : ''}shuffle=1&limit=50`);
-      player.play(tracks, 0, { radio: { genre } });
-    }));
-    view.querySelectorAll('[data-shuffle-artist]').forEach((b) => b.addEventListener('click', async () => {
-      player.play(await api(`/tracks?artist=${enc(b.dataset.shuffleArtist)}&shuffle=1&limit=500`));
-    }));
-    bindActions();
+    if (r.tracks) bindTrackRows(r.tracks);
+    bindCommon();
     r.after?.();
   } catch (e) {
-    view.innerHTML = `<div class="empty"><h1>Server nicht erreichbar</h1><p>${esc(e.message)}</p></div>`;
+    view.innerHTML = `<div class="empty"><h1>${t('error.server')}</h1><p>${esc(e.message)}</p></div>`;
   }
 }
 
-// ---------- Suche ----------
+// ---------- search ----------
 let searchTimer;
 $('#search').addEventListener('input', (e) => {
   clearTimeout(searchTimer);
   const q = e.target.value.trim();
-  searchTimer = setTimeout(() => {
-    if (q.length >= 2) location.hash = `#/search/${enc(q)}`;
-  }, 300);
+  searchTimer = setTimeout(() => { if (q.length >= 2) location.hash = `#/search/${enc(q)}`; }, 300);
 });
 $('#search-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -478,8 +675,10 @@ $('#search-form').addEventListener('submit', (e) => {
   if (q) location.hash = `#/search/${enc(q)}`;
 });
 
+// ---------- start ----------
+await initI18n();
+applyI18n(document);
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-player.restore();
+connectEvents();
 route();
-
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

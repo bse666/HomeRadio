@@ -6,7 +6,7 @@ import { AddressBook, normalizeBaseUrl, isLoopback } from '../src/address.js';
 import { loadConfig } from '../src/config.js';
 import { tmpDir } from './helpers.js';
 
-test('Standardport 8420 und HOMERADIO_-Variablen', () => {
+test('default port 8420 and HOMERADIO_ variables', () => {
   assert.equal(loadConfig({}).port, 8420);
   const c = loadConfig({ HOMERADIO_PORT: '9000', HOMERADIO_BASE_URL: 'http://nas:9000', HOMERADIO_DATA_DIR: '/x' });
   assert.equal(c.port, 9000);
@@ -24,7 +24,7 @@ test('normalizeBaseUrl', () => {
   assert.ok(!isLoopback('http://192.168.1.10:8420'));
 });
 
-test('Reihenfolge: Umgebung, gespeichert, Proxy, Anfrage', () => {
+test('precedence: environment, saved, proxy, request', () => {
   const file = path.join(tmpDir(), 'settings.json');
   const req = { host: 'localhost:8420' };
   const proxy = { ...req, 'x-forwarded-host': 'radio.home', 'x-forwarded-proto': 'https', 'x-forwarded-prefix': '/radio/' };
@@ -36,7 +36,7 @@ test('Reihenfolge: Umgebung, gespeichert, Proxy, Anfrage', () => {
 
   book.save('192.168.1.10:8420');
   assert.equal(book.resolve(proxy).source, 'saved');
-  assert.equal(new AddressBook(file).resolve(req).baseUrl, 'http://192.168.1.10:8420', 'bleibt nach Neustart erhalten');
+  assert.equal(new AddressBook(file).resolve(req).baseUrl, 'http://192.168.1.10:8420', 'survives a restart');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).baseUrl, 'http://192.168.1.10:8420');
 
   const env = new AddressBook(file, 'http://nas.local:8420/');

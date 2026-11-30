@@ -5,8 +5,9 @@ genre stations: it scans your music folder (tags and cover art), sorts it by gen
 and album, and plays it as an endless mix, controllable from the phone's lock screen.
 It runs as a single small Docker container (Node.js + SQLite) and is used as a
 Progressive Web App, so it can be installed on the home screen and played to a HomePod via AirPlay.
-Planned: podcasts, internet radio, scheduled programming, a DJ panel, a party mode and an
-mpd-sima-style auto queue. Sibling project of [HomeTV](https://github.com/bse666/hometv).
+It has an mpd-sima-style auto queue, a DJ panel shared by every device and a party mode
+where guests request songs. UI in German and English. Planned: podcasts, internet radio,
+scheduled programming and AirPlay from the server. Sibling project of [HomeTV](https://github.com/bse666/hometv).
 
 ---
 

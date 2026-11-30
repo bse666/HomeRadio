@@ -12,10 +12,20 @@ self-hosted auf dem Heimserver, mobil als PWA.
   - `src/scanner.js` – liest `/music` rekursiv, Tags + Cover (eingebettet oder `cover.jpg`/`folder.jpg`),
     inkrementell über mtime/Größe, entfernt gelöschte Dateien und leere Alben
   - `src/address.js` – Adresse für andere Geräte (wie HomeTV, siehe unten)
+  - `src/queue.js` – gemeinsame Warteschlange auf dem Server (Tabellen `queue_items`, `history`, `kv`),
+    DJ-Aktionen, Party-Wünsche, Event `change` → Server-Sent Events `/api/events`
+  - `src/autoqueue.js` – Auto-Warteschlange à la mpd-sima, offline aus der Bibliothek
   - `src/api.js` – JSON-API, Streaming mit Range, Cover, M3U-Playlist
   - `src/server.js` – HTTP-Server, statische PWA aus `public/`, periodischer Scan
 - **PWA:** `public/` mit reinem JS (`app.js`), Hash-Routing, ein `<audio>`-Element,
   Media Session API (Sperrbildschirm, Kopfhörer-Tasten), Service Worker cached nur die App-Hülle.
+  Alle Seiten folgen der Server-Warteschlange per SSE. Das Gerät, auf dem zuletzt „Abspielen“ gedrückt
+  wurde, ist die Ausgabe (localStorage `homeradio.output`); andere Geräte sind Fernbedienung/DJ-Pult.
+  `next` schickt die Item-ID mit, damit zwei Geräte nicht doppelt weiterschalten.
+- **Sprachen:** Code, Kommentare, Logs und Tests auf Englisch. Oberfläche über `public/i18n.js` und
+  `public/locales/<code>.json` (Deutsch Standard, Englisch Fallback). Neue Texte immer als Schlüssel in
+  beiden Dateien anlegen. Standardsprache per `HOMERADIO_LANGUAGE`, Nutzer wählt in den Einstellungen.
+  Der Scanner speichert `Unknown Artist`/`Unknown Genre`, die Oberfläche übersetzt diese Werte.
 - **Docker:** `node:22-alpine`, läuft als beliebige UID (TrueNAS: 568), Port **8420** (HomeTV: 8410).
   Image `ghcr.io/bse666/homeradio`, gebaut von `.github/workflows/ci.yml` bei Push auf `main`.
   Einzige Compose-Datei: `docker-compose.truenas.yml` (läuft auch mit `docker compose`).
@@ -30,6 +40,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_MUSIC_DIR` | `/music` | Musikordner im Container |
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
+| `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 
 ### Adresse (wie HomeTV)
 
@@ -42,14 +53,18 @@ und später für AirPlay/OwnTone und Podcast-Links.
 
 `GET /api/stats`, `/api/genres`, `/api/artists?genre=`, `/api/albums?genre=&artist=`, `/api/albums/:id`,
 `/api/albums/:id/cover`, `/api/tracks?genre=&artist=&shuffle=1&limit=`, `/api/search?q=`,
-`/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`.
+`/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
+`GET /api/config`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
+`POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
+`POST /api/wishes`.
 
 ## Feature-Plan
 
 ### Kern
 - [x] Eigene Musik aus `MUSIC_DIR` scannen (Tags, Cover), nach Genre, Künstler, Album
 - [x] PWA-Player mit Warteschlange, Suche, Media Session (Sperrbildschirm), Fortsetzen nach Neuladen
-- [x] Genre-Endlos-Mix (Vorstufe der Genre-Sender) und „Alles zufällig“
+- [x] Genre-Sender und „Alles zufällig“ als Endlos-Wiedergabe über die Auto-Warteschlange
+- [x] Oberfläche Deutsch/Englisch (i18n), Code auf Englisch
 - [x] Port 8420, variable Adresse wie HomeTV, M3U-Playlist
 - [ ] Podcasts per RSS abonnieren, neue Folgen laden, Fortschritt merken
 - [ ] Internetradio-Sender (Stream-URLs, optional Katalog radio-browser.info)
@@ -57,25 +72,26 @@ und später für AirPlay/OwnTone und Podcast-Links.
 ### Automatische Warteschlange (à la mpd-sima)
 Wenn die Warteschlange fast leer ist, passende Titel nachfüllen statt aufzuhören.
 Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_sima.cfg.5.html).
-- [ ] Modus **Titel** (einzelne Titel ähnlicher Künstler), **Album** (ganzes Album eines ähnlichen Künstlers),
+- [x] Modus **Titel** (einzelne Titel ähnlicher Künstler), **Album** (ganzes Album eines ähnlichen Künstlers),
       **Top** (meistgehörte Titel ähnlicher Künstler, aus eigenem Verlauf)
-- [ ] Ähnlichkeit zuerst offline aus der eigenen Bibliothek: gleiches Genre, gleiche Künstler-Genres,
+- [x] Zusätzlich Modus **Genre** (nur dasselbe Genre, für Genre-Sender)
+- [x] Ähnlichkeit zuerst offline aus der eigenen Bibliothek: gleiches Genre, gleiche Künstler-Genres,
       Jahrzehnt; später optional Last.fm/ListenBrainz „ähnliche Künstler“ (nur auf Künstler der Bibliothek abgebildet)
-- [ ] Optionen wie bei sima: Schwelle `queue_length` (Nachfüllen ab N verbleibenden Titeln), `track_to_add`/
+- [x] Optionen wie bei sima: Schwelle `queue_length` (Nachfüllen ab N verbleibenden Titeln), `track_to_add`/
       `album_to_add`, Wiederholungs-Sperre für Titel/Künstler/Alben (`history_duration`), Genre-Filter
       (nur bestimmte Genres), Künstler-Sperrliste, `single_album` (keine Titel aus Samplern)
-- [ ] Architektur: serverseitiges Modul `src/autoqueue.js` mit `GET /api/autoqueue?seed=<trackId>&mode=…`,
-      Wiedergabe-Verlauf in SQLite (`history`: track_id, user, played_at). Der Genre-Endlos-Mix in `app.js`
-      (`maybeExtendRadio`) wird dann auf diese API umgestellt; die Genre-Sender nutzen dieselbe Logik.
+- [x] Umgesetzt in `src/autoqueue.js`, Verlauf in `history`, Einstellungen im DJ-Pult
+- [ ] Ähnliche Künstler optional über Last.fm/ListenBrainz (auf Künstler der Bibliothek abgebildet)
 
 ### DJ-Panel und Party-Modus
-- [ ] **DJ-Panel**: manuelle Auswahl zusätzlich zur Auto-Warteschlange. Titel/Alben aus Bibliothek und Suche
+- [x] **DJ-Panel**: manuelle Auswahl zusätzlich zur Auto-Warteschlange. Titel/Alben aus Bibliothek und Suche
       als „Als Nächstes“ oder „Später“ einreihen, per Ziehen umsortieren, entfernen; die Auto-Warteschlange
-      füllt nur auf, was der DJ nicht belegt hat. Optional Übergänge (Crossfade) und „Danach ähnlich weiter“.
+      füllt nur auf, was der DJ nicht belegt hat. Offen: Ziehen statt Pfeile, Crossfade.
 - [ ] **Party-Playlist**: aus einer DJ-Session gespeicherte Playlist, später wieder abspielbar.
-- [ ] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
-      können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gerät), DJ-Panel steuert.
-- [ ] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
+- [x] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
+      können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gast), DJ-Panel steuert.
+      Offen: QR-Code mit der Party-Adresse, eigene Ansicht ohne Navigation für einen Fernseher.
+- [x] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
       Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
 
 ### HomeTV-artig
@@ -95,4 +111,6 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 ## Offene Punkte
 - Image wird erst gebaut, wenn der Stand auf `main` liegt (CI-Workflow); bis dahin lokal `docker build`.
 - Dauer wird bei VBR-MP3 ohne Xing-Header nur geschätzt (Scan ohne Vollanalyse, bewusst schnell).
-- Keine Authentifizierung: Port nur im Heimnetz freigeben.
+- Keine Authentifizierung: Port nur im Heimnetz freigeben. Jeder im Netz kann das DJ-Pult öffnen;
+  ein DJ-PIN gehört zu „Mehrere Nutzer“.
+- Pause/Play wirkt nur auf dem Ausgabegerät; andere Geräte können weiterschalten und die Warteschlange ändern.

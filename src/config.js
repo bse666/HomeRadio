@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-export const DEFAULT_PORT = 8420; // HomeTV nutzt 8410
+export const DEFAULT_PORT = 8420; // HomeTV uses 8410
 
 export function loadConfig(env = process.env) {
   const dataDir = path.resolve(env.HOMERADIO_DATA_DIR || '/data');
@@ -12,9 +12,11 @@ export function loadConfig(env = process.env) {
     dbFile: path.join(dataDir, 'homeradio.db'),
     coverDir: path.join(dataDir, 'covers'),
     settingsFile: path.join(dataDir, 'settings.json'),
-    // Adresse, unter der andere Geräte den Server erreichen (leer = automatisch)
+    // Address other devices use to reach the server (empty = automatic)
     baseUrl: env.HOMERADIO_BASE_URL || '',
-    // Minuten zwischen automatischen Scans, 0 = nur beim Start und manuell
+    // Minutes between automatic scans, 0 = only at start and on demand
+    // UI language for clients that have not chosen one (locales in public/locales)
+    language: env.HOMERADIO_LANGUAGE || 'de',
     scanIntervalMin: Number(env.HOMERADIO_SCAN_INTERVAL_MINUTES ?? 60),
   };
 }

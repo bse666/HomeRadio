@@ -1,4 +1,4 @@
-/* Farben bewusst mit hohem Kontrast: heller Text nur auf dunklem Grund, dunkler Text auf Akzent. */
+/* High contrast on purpose: light text only on dark backgrounds, dark text on the accent colour. */
 :root {
   --bg: #0f1115;
   --surface: #1a1d23;
@@ -91,14 +91,14 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
 .art { object-fit: cover; background: var(--surface-2); display: block; }
 .ph {
   display: grid; place-items: center; font-weight: 700; font-size: 2rem;
-  color: #fff; /* nur auf den dunklen Farbverläufen unten */
+  color: #fff; /* only used on the dark gradients from app.js (hueBg) */
 }
 
 .tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .tile {
   display: flex; flex-direction: column; justify-content: flex-end;
   min-height: 86px; padding: 12px; border-radius: var(--radius);
-  color: #fff; /* Hintergrund ist immer dunkel genug (siehe app.js: hueBg) */
+  color: #fff; /* background is always dark enough (see app.js: hueBg) */
 }
 .tile b { font-size: 1.05rem; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 .tile span { font-size: .85rem; opacity: .95; }
@@ -115,7 +115,7 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
 .row .sub { color: var(--muted); font-size: .9rem; }
 .row .dur { color: var(--muted); font-variant-numeric: tabular-nums; }
 .row.current .main div:first-child { color: var(--accent); font-weight: 600; }
-.row .thumb { width: 44px; height: 44px; border-radius: 8px; flex: none; font-size: 1rem; }
+.thumb { width: 44px; height: 44px; border-radius: 8px; flex: none; font-size: 1rem; }
 
 .album-head { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 8px; }
 .album-head .art { width: 180px; height: 180px; border-radius: var(--radius); }
@@ -160,3 +160,58 @@ code { background: var(--surface-2); color: var(--text); padding: 1px 6px; borde
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
 }
 .link { color: var(--accent); text-decoration: underline; }
+
+/* ----- track rows with actions ----- */
+.list li.track { display: flex; align-items: center; gap: 4px; }
+.list li.track > .row { flex: 1; min-width: 0; }
+.list .row.static { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 10px 4px; }
+.list li.track.current .main div:first-child { color: var(--accent); font-weight: 600; }
+.row-actions { display: flex; gap: 2px; flex: none; }
+.icon-btn.small { width: 38px; height: 38px; }
+.icon-btn.small svg { width: 22px; height: 22px; }
+.icon-btn:disabled { opacity: .35; cursor: default; }
+.icon-btn.done, .btn.done { background: var(--accent); color: var(--on-accent); }
+.badge {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border); vertical-align: 1px;
+}
+.badge.wish { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.np-remote { color: var(--accent); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+button.chip { cursor: pointer; font: inherit; color: var(--text); }
+button.chip.active { color: var(--on-accent); }
+
+/* ----- DJ panel ----- */
+.dj { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .dj { grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); } }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 16px 16px; margin-bottom: 16px; }
+.panel h2 { margin-top: 16px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; }
+.section-head h2 { margin: 0; }
+.now { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
+.now .main { min-width: 0; }
+.now .sub { color: var(--muted); font-size: .9rem; }
+label.num, label.sel { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; }
+label.num input { width: 5.5em; }
+label.sel select { max-width: 60%; }
+label.num input, label.sel select, .party-wish input {
+  padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: inherit;
+}
+label.check { display: flex; gap: 8px; align-items: center; margin: 10px 0; cursor: pointer; }
+.chip.check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
+fieldset { border: 0; padding: 0; margin: 12px 0; }
+legend { padding: 0; margin-bottom: 8px; }
+
+/* ----- party page ----- */
+body.party-mode .tabs { opacity: .9; }
+.party-now { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin: 8px 0 16px; }
+.party-cover { width: min(42vw, 260px); height: min(42vw, 260px); border-radius: 16px; font-size: 3rem; }
+.party-title { font-size: clamp(1.6rem, 5vw, 3rem); font-weight: 800; line-height: 1.1; }
+.party-artist { font-size: clamp(1.1rem, 3vw, 1.6rem); color: var(--muted); margin: 6px 0 10px; }
+.party-next { padding-left: 1.4em; font-size: 1.1rem; }
+.party-next li { margin: 6px 0; }
+.party-wish input { width: 100%; margin: 6px 0; font-size: 1rem; }
+#wish-msg.ok { color: var(--text); font-weight: 600; }
+#wish-msg.warn { margin: 8px 0; }

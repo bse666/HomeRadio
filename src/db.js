@@ -29,6 +29,32 @@ CREATE TABLE IF NOT EXISTS tracks (
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_id);
 CREATE INDEX IF NOT EXISTS tracks_genre ON tracks(genre COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS albums_artist ON albums(artist COLLATE NOCASE);
+
+-- Shared play queue. position orders upcoming items; played items keep theirs for history.
+CREATE TABLE IF NOT EXISTS queue_items (
+  id           INTEGER PRIMARY KEY,
+  track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position     REAL NOT NULL,
+  source       TEXT NOT NULL DEFAULT 'dj',      -- dj | auto | wish
+  status       TEXT NOT NULL DEFAULT 'queued',  -- queued | current | played | pending
+  requested_by TEXT,
+  added_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS queue_status ON queue_items(status, position);
+
+-- Everything that was played, used by the auto queue to avoid repeats and for "top" mode.
+CREATE TABLE IF NOT EXISTS history (
+  id        INTEGER PRIMARY KEY,
+  track_id  INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  played_at INTEGER NOT NULL  -- unix ms
+);
+CREATE INDEX IF NOT EXISTS history_played ON history(played_at);
+CREATE INDEX IF NOT EXISTS history_track ON history(track_id);
+
+CREATE TABLE IF NOT EXISTS kv (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
 
 export function openDb(file) {
@@ -36,5 +62,24 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Upgrades data written by older versions. Safe to run on every start. */
+function migrate(db) {
+  // 0.1 stored German placeholders for missing tags; the UI now translates English ones.
+  // 0.1 separated album keys with NUL, which node:sqlite cuts off when reading; use the unit separator.
+  // SQLite's replace() stops at NUL, so cut the blob around the separator instead.
+  db.exec(`UPDATE albums SET key = CAST(
+      substr(CAST(key AS BLOB), 1, instr(CAST(key AS BLOB), x'00') - 1) || x'1f' ||
+      substr(CAST(key AS BLOB), instr(CAST(key AS BLOB), x'00') + 1) AS TEXT)
+    WHERE instr(CAST(key AS BLOB), x'00') > 0`);
+  db.exec(`
+    UPDATE tracks SET artist = 'Unknown Artist' WHERE artist = 'Unbekannter Künstler';
+    UPDATE tracks SET genre = 'Unknown Genre' WHERE genre = 'Unbekannt';
+    UPDATE albums SET artist = 'Unknown Artist', key = replace(key, 'unbekannter künstler', 'unknown artist')
+      WHERE artist = 'Unbekannter Künstler'
+        AND NOT EXISTS (SELECT 1 FROM albums b WHERE b.key = replace(albums.key, 'unbekannter künstler', 'unknown artist'));
+  `);
 }

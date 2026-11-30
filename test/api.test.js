@@ -14,9 +14,9 @@ before(async () => {
   const root = tmpDir();
   const musicDir = path.join(root, 'music');
   const coverDir = path.join(root, 'covers');
-  writeMp3(path.join(musicDir, '1.mp3'), { title: 'Song Eins', artist: 'Alpha', album: 'Erstling', genre: 'Rock', track: 1 }, { cover: PNG_1PX });
-  writeMp3(path.join(musicDir, '2.mp3'), { title: 'Song Zwei', artist: 'Alpha', album: 'Erstling', genre: 'Rock', track: 2 });
-  writeMp3(path.join(musicDir, '3.mp3'), { title: 'Blue_Note 100%', artist: 'Beta', album: 'Nacht', genre: 'jazz' });
+  writeMp3(path.join(musicDir, '1.mp3'), { title: 'Song One', artist: 'Alpha', album: 'Debut', genre: 'Rock', track: 1 }, { cover: PNG_1PX });
+  writeMp3(path.join(musicDir, '2.mp3'), { title: 'Song Two', artist: 'Alpha', album: 'Debut', genre: 'Rock', track: 2 });
+  writeMp3(path.join(musicDir, '3.mp3'), { title: 'Blue_Note 100%', artist: 'Beta', album: 'Night', genre: 'jazz' });
   const db = openDb(':memory:');
   const scanner = new Scanner(db, { musicDir, coverDir });
   await scanner.scan();
@@ -31,7 +31,7 @@ const get = async (p, init) => {
   return { status: r.status, headers: r.headers, body: r.headers.get('content-type')?.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer()) };
 };
 
-test('Statistik', async () => {
+test('stats', async () => {
   const { body } = await get('/api/stats');
   assert.equal(body.tracks, 3);
   assert.equal(body.albums, 2);
@@ -39,7 +39,7 @@ test('Statistik', async () => {
   assert.equal(body.genres, 2);
 });
 
-test('Genres, Künstler und Alben mit Filter', async () => {
+test('genres, artists and albums with filters', async () => {
   const genres = (await get('/api/genres')).body;
   assert.deepEqual(genres.map((g) => [g.name, g.trackCount]), [['Jazz', 1], ['Rock', 2]]);
   assert.ok(genres.find((g) => g.name === 'Rock').coverAlbumId);
@@ -53,11 +53,11 @@ test('Genres, Künstler und Alben mit Filter', async () => {
   assert.equal(albums[0].hasCover, true);
 
   const album = (await get(`/api/albums/${albums[0].id}`)).body;
-  assert.deepEqual(album.tracks.map((t) => t.title), ['Song Eins', 'Song Zwei']);
+  assert.deepEqual(album.tracks.map((t) => t.title), ['Song One', 'Song Two']);
   assert.equal((await get('/api/albums/9999')).status, 404);
 });
 
-test('Titel, Shuffle und Suche (Sonderzeichen werden nicht als Platzhalter gewertet)', async () => {
+test('tracks, shuffle and search (special characters are not wildcards)', async () => {
   assert.equal((await get('/api/tracks?genre=Rock&shuffle=1')).body.length, 2);
   assert.equal((await get('/api/tracks?limit=1')).body.length, 1);
   const s = (await get('/api/search?q=100%25')).body;
@@ -66,7 +66,7 @@ test('Titel, Shuffle und Suche (Sonderzeichen werden nicht als Platzhalter gewer
   assert.deepEqual((await get('/api/search?q=alp')).body.artists.map((a) => a.name), ['Alpha']);
 });
 
-test('Stream mit Range-Anfragen', async () => {
+test('stream with range requests', async () => {
   const [t] = (await get('/api/tracks?limit=1')).body;
   const full = await get(`/api/tracks/${t.id}/stream`);
   assert.equal(full.status, 200);
@@ -83,7 +83,7 @@ test('Stream mit Range-Anfragen', async () => {
   assert.equal(bad.status, 416);
 });
 
-test('Cover und statische Dateien', async () => {
+test('covers and static files', async () => {
   const [album] = (await get('/api/albums?artist=Alpha')).body;
   const cover = await get(`/api/albums/${album.id}/cover`);
   assert.equal(cover.status, 200);
@@ -96,12 +96,12 @@ test('Cover und statische Dateien', async () => {
   assert.equal((await get('/api/unbekannt')).status, 404);
 });
 
-test('Scan per API anstoßen', async () => {
+test('start a scan through the API', async () => {
   const r = await get('/api/scan', { method: 'POST' });
   assert.equal(r.status, 202);
 });
 
-test('Adresse lesen, speichern und in der Playlist verwenden', async () => {
+test('read and save the address and use it in the playlist', async () => {
   let a = (await get('/api/address')).body;
   assert.equal(a.source, 'request');
   assert.equal(a.loopback, true);
@@ -117,9 +117,43 @@ test('Adresse lesen, speichern und in der Playlist verwenden', async () => {
   const m3u = (await (await fetch(`${base}/playlist.m3u?genre=Rock`)).text()).trim().split('\n');
   assert.equal(m3u[0], '#EXTM3U');
   assert.equal(m3u.length, 5);
-  assert.match(m3u[1], /^#EXTINF:\d+,Alpha - Song Eins$/);
+  assert.match(m3u[1], /^#EXTINF:\d+,Alpha - Song One$/);
   assert.match(m3u[2], /^http:\/\/192\.168\.1\.10:8420\/api\/tracks\/\d+\/stream$/);
 
   await put({ baseUrl: '' });
   assert.equal((await get('/api/address')).body.source, 'request');
+});
+
+test('queue API, event stream and party wishes', async () => {
+  const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.deepEqual((await get('/api/config')).body, { language: 'de' });
+
+  await put('/api/queue/auto', { mode: 'off' });
+  const tracks = (await get('/api/tracks')).body;
+  let s = await (await post('/api/queue/play', { trackIds: tracks.map((t) => t.id) })).json();
+  assert.equal(s.current.track.id, tracks[0].id);
+  assert.equal(s.upcoming.length, 2);
+
+  // event stream sends the current state right away and again after a change
+  const ctrl = new AbortController();
+  const es = await fetch(`${base}/api/events`, { signal: ctrl.signal });
+  assert.equal(es.headers.get('content-type'), 'text/event-stream');
+  const reader = es.body.getReader();
+  const read = async () => new TextDecoder().decode((await reader.read()).value);
+  assert.match(await read(), /^event: queue\ndata: \{/);
+  await post('/api/queue/next', { from: s.current.id });
+  assert.match(await read(), new RegExp(`"title":"${tracks[1].title}"`));
+  ctrl.abort();
+
+  assert.equal((await post('/api/wishes', { trackId: tracks[0].id, guest: 'Ann' })).status, 403);
+  await put('/api/party', { enabled: true, approval: true });
+  const wish = await post('/api/wishes', { trackId: tracks[0].id, guest: 'Ann' });
+  assert.equal(wish.status, 201);
+  const { id } = await wish.json();
+  s = await (await post(`/api/queue/${id}/approve`)).json();
+  assert.ok(s.upcoming.some((i) => i.id === id && i.requestedBy === 'Ann'));
+  assert.equal((await fetch(`${base}/api/queue/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${base}/api/queue/99999`, { method: 'DELETE' })).status, 404);
+  await put('/api/party', { enabled: false });
 });

@@ -1,10 +1,10 @@
-// Adresse, unter der Player und andere Geräte HomeRadio erreichen (für Playlists,
-// Sperrbildschirm-Cover und später AirPlay). Reihenfolge wie bei HomeTV:
-//   1. HOMERADIO_BASE_URL (Umgebung)
-//   2. auf der Webseite gespeicherte Adresse (/data/settings.json)
-//   3. X-Forwarded-Host / -Proto / -Prefix eines Reverse-Proxys
-//   4. Host-Header der Anfrage
-// localhost/127.0.0.1 wird nur genommen, wenn nichts anderes da ist, und dann gemeldet.
+// The address other devices use to reach HomeRadio (playlists, lock-screen artwork,
+// later AirPlay). Same precedence as HomeTV:
+//   1. HOMERADIO_BASE_URL (environment)
+//   2. the address saved on the web page (/data/settings.json)
+//   3. a reverse proxy's X-Forwarded-Host / -Proto / -Prefix
+//   4. the request's Host header
+// A loopback address is only used when nothing else is available, and is reported as such.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,7 +14,7 @@ export function normalizeBaseUrl(value) {
   const v = String(value ?? '').trim();
   if (!v) return '';
   const url = new URL(/^https?:\/\//i.test(v) ? v : `http://${v}`);
-  if (!/^https?:$/.test(url.protocol)) throw new Error('Nur http oder https');
+  if (!/^https?:$/.test(url.protocol)) throw new Error('Only http or https');
   return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
 }
 
@@ -35,14 +35,14 @@ export class AddressBook {
     this.saved = '';
     try {
       this.saved = normalizeBaseUrl(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).baseUrl);
-    } catch { /* noch nichts gespeichert */ }
+    } catch { /* nothing saved yet */ }
   }
 
-  /** Speichert die Adresse von der Webseite; leerer Wert löscht sie. */
+  /** Saves the address entered on the web page; an empty value clears it. */
   save(value) {
     const baseUrl = normalizeBaseUrl(value);
     let settings = {};
-    try { settings = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* neu */ }
+    try { settings = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* new file */ }
     settings.baseUrl = baseUrl;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     fs.writeFileSync(this.file, JSON.stringify(settings, null, 2));

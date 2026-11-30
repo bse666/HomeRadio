@@ -11,8 +11,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY public ./public
 
-# Läuft mit jeder UID, die der Host vorgibt (TrueNAS-Apps: 568:568);
-# /data muss nur für diesen Benutzer beschreibbar sein.
+# Runs as any UID the host chooses (TrueNAS apps default to 568:568);
+# /data only has to be writable for that user.
 RUN mkdir -p /data /music && chmod 0777 /data
 
 USER 568:568

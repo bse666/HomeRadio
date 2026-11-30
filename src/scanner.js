@@ -12,12 +12,12 @@ export const AUDIO_EXT = new Map([
 const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'albumart'];
 const COVER_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
-export const UNKNOWN_ARTIST = 'Unbekannter Künstler';
-export const UNKNOWN_GENRE = 'Unbekannt';
+export const UNKNOWN_ARTIST = 'Unknown Artist';
+export const UNKNOWN_GENRE = 'Unknown Genre';
 
 const clean = (v) => (typeof v === 'string' ? v.replace(/\0/g, '').trim() : '');
 
-/** Genre-Tags vereinheitlichen: erstes Genre, ID3v1-Nummern wie "(17)" entfernen. */
+/** Normalizes genre tags: first genre only, strips ID3v1 numbers such as "(17)". */
 export function normalizeGenre(genres) {
   const first = clean(Array.isArray(genres) ? genres[0] : genres)
     .replace(/^\(\d+\)/, '').trim();
@@ -88,7 +88,7 @@ export class Scanner {
     };
   }
 
-  /** Startet einen Scan; läuft bereits einer, wird dessen Promise zurückgegeben. */
+  /** Starts a scan; if one is already running, returns its promise. */
   scan() {
     if (this.current) return this.current;
     this.current = this.#run().finally(() => { this.current = null; });
@@ -108,7 +108,7 @@ export class Scanner {
           await this.#scanFile(file);
         } catch (err) {
           s.errors++;
-          this.log(`Fehler bei ${file}: ${err.message}`);
+          this.log(`Failed to read ${file}: ${err.message}`);
         }
       }
       for (const row of this.q.allPaths.all()) {
@@ -125,7 +125,7 @@ export class Scanner {
       s.running = false;
       s.lastRun = new Date().toISOString();
     }
-    this.log(`Scan fertig: ${s.scanned} Dateien, +${s.added} ~${s.updated} -${s.removed}, ${s.errors} Fehler`);
+    this.log(`Scan finished: ${s.scanned} files, +${s.added} ~${s.updated} -${s.removed}, ${s.errors} errors`);
     return s;
   }
 
@@ -145,7 +145,7 @@ export class Scanner {
     const albumTitle = clean(c.album) || path.basename(dir);
     const genre = normalizeGenre(c.genres);
     const year = Number.isInteger(c.year) ? c.year : null;
-    const albumKey = `${albumArtist.toLowerCase()}\u0000${albumTitle.toLowerCase()}`;
+    const albumKey = `${albumArtist.toLowerCase()}\u001f${albumTitle.toLowerCase()}`;
 
     let album = this.q.getAlbum.get(albumKey);
     if (!album) {
