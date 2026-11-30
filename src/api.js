@@ -53,7 +53,7 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
     ['GET', /^\/api\/version$/, (req, res) => json(res, 200, { version })],
 
-    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req), airplay: !!airplay?.available })],
+    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req), airplay: !!airplay?.available, party: !!queue.party.enabled })],
     ['POST', /^\/api\/login$/, async (req, res) => {
       const b = await readJson(req, 1024);
       if (!auth.check(b.pin)) {

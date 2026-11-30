@@ -171,5 +171,14 @@
   "speakers.unreachable": "OwnTone is not reachable. Is the container running and is HOMERADIO_OWNTONE_URL right?",
   "speakers.crossfadeHint": "Crossfade for AirPlay playback, independent of the browsers' settings.",
   "speakers.status": "OwnTone {version} is running ({url}).",
-  "speakers.logsHint": "The cause is in the container log: <code>docker logs homeradio-owntone</code> (TrueNAS: app → logs of “owntone”). If the container stops right away, set <code>OWNTONE_DIAG=1</code>: it then keeps running after the error so the message stays visible."
+  "speakers.logsHint": "The cause is in the container log: <code>docker logs homeradio-owntone</code> (TrueNAS: app → logs of “owntone”). If the container stops right away, set <code>OWNTONE_DIAG=1</code>: it then keeps running after the error so the message stays visible.",
+  "out.title": "Output",
+  "out.loading": "Looking for speakers …",
+  "out.browser": "Browser",
+  "out.airplay": "AirPlay speakers",
+  "out.unreachable": "OwnTone is not reachable. Details under “Pairing and settings”.",
+  "out.pair": "Pair",
+  "out.more": "Pairing and settings",
+  "login.guest": "Party guest? Request a song here without a PIN.",
+  "login.toWish": "To the wish list"
 }
