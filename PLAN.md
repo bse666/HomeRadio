@@ -189,6 +189,17 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       Avahi im Vordergrund (Meldungen im Log, ohne chroot/rlimits). Auf TrueNAS war das eigene
       Avahi neben dem des Hosts ohne sichtbaren Grund gescheitert. Noch offen: Avahi im Container neben dem Avahi des Hosts,
       echte HomePods. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
+- [x] Ausgabe in der Player-Leiste (Sven, v0.7.0): AirPlay-Symbol öffnet „Ausgabe“: Browser oder
+      AirPlay-Lautsprecher (startet/beendet die Zone), Lautsprecher an/aus und Lautstärke je Gerät,
+      Fehlerhinweis. Kopplung (PIN), Überblenden der Zone und OwnTone-Status bleiben auf `#/speakers`
+      („Kopplung und Einstellungen“), der Tab dafür entfällt.
+- [x] Klick auf Cover/Titel in der Player-Leiste (Sven, v0.7.0): Musik → DJ-Pult mit Warteschlange,
+      Radio → Senderliste; ist man schon dort, scrollt es nach oben. Ohne DJ-Rechte gibt es die
+      Player-Leiste nicht (PIN-Seite); ist der Party-Modus an, bietet die PIN-Seite „Zur Wunschliste“
+      (`/api/config` meldet `party`).
+- [ ] Initiale Playlists (Idee Sven, 2026-11-30, noch zu klären): womit eine leere Warteschlange bzw. der
+      Party-Modus startet (gespeicherte Playlist, Genre-Mix, Zufall; Standard in den Einstellungen,
+      wählbar im DJ-Pult), dazu Sammel-Playlists (Lieblingstitel, zuletzt gespielt, je Genre).
 - [ ] Später: Sonos/Chromecast/DLNA, Sleep-Timer, Wecker
 
 ## Offene Punkte

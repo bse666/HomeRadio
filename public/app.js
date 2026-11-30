@@ -37,6 +37,9 @@ function art(albumId, hasCover, label, cls = 'art') {
   return `<div class="${cls} ph" style="${hueBg(label)}" aria-hidden="true">${esc(initials(label))}</div>`;
 }
 
+/** Server settings from /api/config (DJ rights, AirPlay, party); filled at start. */
+let cfg = {};
+
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`/api${path}`, {
     method,
@@ -381,6 +384,11 @@ const player = {
     $('#np-remote').hidden = this.isOutput && !zone;
     $('#np-remote').textContent = tText(zone ? 'player.onSpeakers' : 'player.otherDevice');
     $('#vol').hidden = !canSetVolume || !this.isOutput || !!zone;
+    const out = $('#out');
+    out.classList.toggle('on', !!zone);
+    if (out.classList.contains('open')) renderOutputs();
+    // cover and title lead to what is playing: the station list for radio, else the queue in the DJ panel
+    $('#np-link').setAttribute('href', radio ? '#/radio' : '#/dj');
     if (radio) {
       $('#np-title').textContent = radio.title || radio.name;
       $('#np-artist').textContent = radio.title ? radio.name : tText('radio.live');
@@ -467,6 +475,100 @@ document.addEventListener('click', (e) => {
   }
 });
 renderVolume();
+
+// output picker in the player bar: this browser or the server's AirPlay speakers
+const outEl = $('#out');
+const outPop = $('#out-pop');
+let outData = null;
+let outMsg = '';
+const isOutOpen = () => outEl.classList.contains('open');
+
+function renderOutputs() {
+  const a = outData;
+  if (!a) { outPop.innerHTML = `<p class="muted">${t('out.loading')}</p>`; return; }
+  const zone = !!player.zone;
+  const anyOn = a.speakers.some((s) => s.selected);
+  const opt = (key, active, disabled, label) => `<button class="out-opt${active ? ' active' : ''}" data-out="${key}" aria-pressed="${active}"${disabled ? ' disabled' : ''}>
+    <span class="dot" aria-hidden="true"></span><span>${label}</span></button>`;
+  const speakers = a.error
+    ? `<p class="warn small">${t('out.unreachable')}</p>`
+    : a.speakers.length
+      ? `<ul class="out-spk">${a.speakers.map((s) => `<li>
+          <label class="check"><input type="checkbox" data-out-spk="${esc(s.id)}"${s.selected ? ' checked' : ''}${s.needsPin ? ' disabled' : ''}> <span>${esc(s.name)}</span></label>
+          ${s.needsPin
+            ? `<a class="link small" href="#/speakers">${t('out.pair')}</a>`
+            : `<input type="range" min="0" max="100" value="${s.volume}" data-out-vol="${esc(s.id)}" aria-label="${esc(tText('speakers.volume', { name: s.name }))}">`}
+        </li>`).join('')}</ul>`
+      : `<p class="muted small">${t('speakers.none')}</p>`;
+  outPop.innerHTML = `
+    <div class="out-head">${t('out.title')}</div>
+    ${opt('browser', !zone, false, t('out.browser'))}
+    ${opt('airplay', zone, !zone && !anyOn, t(zone ? (player.zone.playing ? 'speakers.playing' : 'speakers.paused') : 'out.airplay'))}
+    ${speakers}
+    ${!zone && !anyOn && a.speakers.length ? `<p class="muted small">${t('speakers.pickFirst')}</p>` : ''}
+    <p class="warn small" role="status"${outMsg ? '' : ' hidden'}>${esc(outMsg)}</p>
+    <a class="link small out-more" href="#/speakers">${t('out.more')}</a>`;
+}
+
+async function loadOutputs() {
+  try { outData = await api('/airplay'); } catch (e) { outData = { speakers: [], error: e.message }; }
+  if (isOutOpen()) renderOutputs();
+}
+
+/** Runs an action from the picker, shows its error in the picker, then reloads the speakers. */
+async function outAction(fn) {
+  outMsg = '';
+  try { await fn(); } catch (e) { outMsg = e.message; }
+  await loadOutputs();
+}
+
+function closeOutputs() {
+  outEl.classList.remove('open');
+  $('#btn-out').setAttribute('aria-expanded', 'false');
+}
+
+$('#btn-out').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (isOutOpen()) { closeOutputs(); return; }
+  outEl.classList.add('open');
+  $('#btn-out').setAttribute('aria-expanded', 'true');
+  outMsg = '';
+  renderOutputs();
+  loadOutputs();
+});
+outPop.addEventListener('click', (e) => {
+  if (e.target.closest('a')) { closeOutputs(); return; }
+  const b = e.target.closest('[data-out]');
+  if (!b || b.disabled) return;
+  if (b.dataset.out === 'airplay' && !player.zone) {
+    outAction(() => api('/airplay/start', { method: 'POST' }).then(() => api('/queue')).then(setState));
+  } else if (b.dataset.out === 'browser' && player.zone) {
+    // back to this browser: it becomes the output and carries on if the speakers were playing
+    const wasPlaying = player.zone.playing;
+    player.isOutput = true;
+    player.loadedItem = null;
+    player.autoplay = wasPlaying;
+    outAction(() => api('/airplay/stop', { method: 'POST' }).then(() => api('/queue')).then(setState));
+  }
+});
+outPop.addEventListener('change', (e) => {
+  const spk = e.target.closest('[data-out-spk]');
+  if (spk) outAction(() => api(`/airplay/speakers/${enc(spk.dataset.outSpk)}`, { method: 'PUT', body: { selected: spk.checked } }));
+  const vol = e.target.closest('[data-out-vol]');
+  if (vol) api(`/airplay/speakers/${enc(vol.dataset.outVol)}`, { method: 'PUT', body: { volume: Number(vol.value) } }).catch((err) => { outMsg = err.message; renderOutputs(); });
+});
+document.addEventListener('click', (e) => {
+  if (isOutOpen() && !outEl.contains(e.target)) closeOutputs();
+});
+
+// already on the page the cover leads to: show the current item instead of doing nothing
+$('#np-link').addEventListener('click', (e) => {
+  if (location.hash === $('#np-link').getAttribute('href')) {
+    e.preventDefault();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+});
+
 seek.addEventListener('input', () => { seeking = true; });
 seek.addEventListener('change', () => {
   const el = player.el;
@@ -1122,6 +1224,7 @@ function showLogin() {
     <input type="password" id="pin" inputmode="numeric" autocomplete="current-password" aria-label="${esc(tText('login.pin'))}" placeholder="${esc(tText('login.pin'))}">
     <button class="btn primary" type="submit">${t('login.submit')}</button>
     <p id="login-msg" class="warn" hidden></p>
+    ${cfg?.party ? `<p class="muted">${t('login.guest')}</p><a class="btn" href="/wish">${t('login.toWish')}</a>` : ''}
   </form>`;
   $('#pin').focus();
   $('#login-form').addEventListener('submit', async (e) => {
@@ -1153,8 +1256,8 @@ $('#search-form').addEventListener('submit', (e) => {
 await initI18n();
 applyI18n(document);
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ dj: true }));
+cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ dj: true }));
 if (cfg.dj) connectEvents();
-$('.tabs a[data-tab="speakers"]').hidden = !cfg.airplay;
+outEl.hidden = !cfg.airplay;
 route();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

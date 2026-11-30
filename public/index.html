@@ -32,7 +32,6 @@
     <a href="#/artists" data-tab="artists" data-i18n="nav.artists"></a>
     <a href="#/albums" data-tab="albums" data-i18n="nav.albums"></a>
     <a href="#/radio" data-tab="radio" data-i18n="nav.radio"></a>
-    <a href="#/speakers" data-tab="speakers" data-i18n="nav.speakers" hidden></a>
     <a href="#/dj" data-tab="dj" data-i18n="nav.dj"></a>
     <a href="#/party" data-tab="party" data-i18n="nav.party"></a>
     <a href="#/settings" data-tab="settings" data-i18n="nav.settings"></a>
@@ -43,12 +42,14 @@
   <footer class="player" id="player" hidden>
     <input type="range" id="seek" class="seek" min="0" max="1000" value="0" step="1" data-i18n-aria="player.position">
     <div class="player-row">
-      <img id="np-cover" class="np-cover" alt="" width="48" height="48">
-      <div class="np-text">
-        <div id="np-title" class="np-title"></div>
-        <div id="np-artist" class="np-artist"></div>
-        <div id="np-remote" class="np-remote" hidden data-i18n="player.otherDevice"></div>
-      </div>
+      <a id="np-link" class="np-link" href="#/dj">
+        <img id="np-cover" class="np-cover" alt="" width="48" height="48">
+        <div class="np-text">
+          <div id="np-title" class="np-title"></div>
+          <div id="np-artist" class="np-artist"></div>
+          <div id="np-remote" class="np-remote" hidden data-i18n="player.otherDevice"></div>
+        </div>
+      </a>
       <span id="np-time" class="np-time">0:00</span>
       <div class="controls">
         <button id="btn-prev" class="icon-btn" data-i18n-aria="player.prev">
@@ -72,6 +73,12 @@
           <div class="vol-pop">
             <input type="range" id="volume" min="0" max="100" step="1" value="100" data-i18n-aria="player.volume">
           </div>
+        </div>
+        <div id="out" class="out" hidden>
+          <button id="btn-out" class="icon-btn" data-i18n-aria="out.title" aria-expanded="false" aria-controls="out-pop">
+            <svg viewBox="0 0 24 24"><path d="M6 22h12l-6-6zM21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4v-2H3V5h18v12h-4v2h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>
+          </button>
+          <div id="out-pop" class="out-pop" role="group" data-i18n-aria="out.title"></div>
         </div>
       </div>
     </div>

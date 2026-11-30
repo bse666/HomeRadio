@@ -37,7 +37,7 @@ test('with a DJ PIN only the guest page and its API are open', async () => {
   for (const p of ['/', '/wish', '/app.js', '/api/health', '/api/version', '/api/guest/state', '/api/guest/search?q=tu', '/api/party/qr.svg']) {
     assert.equal((await req(p)).status, 200, p);
   }
-  assert.deepEqual(await (await req('/api/config')).json(), { language: 'de', pin: true, dj: false, airplay: false });
+  assert.deepEqual(await (await req('/api/config')).json(), { language: 'de', pin: true, dj: false, airplay: false, party: false });
   for (const p of ['/api/queue', '/api/stats', '/api/tracks', '/api/address', '/api/events', '/playlist.m3u', '/api/tracks/1/stream']) {
     assert.equal((await req(p)).status, 401, p);
   }
@@ -53,5 +53,5 @@ test('login with the right PIN sets a cookie that unlocks the DJ functions', asy
   assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
   assert.equal((await req('/api/queue', { cookie })).status, 200);
   assert.equal((await req('/api/queue', { cookie: 'homeradio_dj=forged' })).status, 401);
-  assert.deepEqual(await (await req('/api/config', { cookie })).json(), { language: 'de', pin: true, dj: true, airplay: false });
+  assert.deepEqual(await (await req('/api/config', { cookie })).json(), { language: 'de', pin: true, dj: true, airplay: false, party: false });
 });

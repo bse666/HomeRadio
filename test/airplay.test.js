@@ -163,7 +163,11 @@ test('API: speakers page data, zone state in the snapshot, stream open to OwnTon
   const cookie = auth.cookieHeader().split(';')[0];
   const call = (method, p, body) => fetch(base + p, { method, headers: { cookie, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   try {
-    assert.equal((await (await call('GET', '/api/config')).json()).airplay, true);
+    const cfg = await (await call('GET', '/api/config')).json();
+    assert.deepEqual([cfg.airplay, cfg.party], [true, false]);
+    queue.setParty({ enabled: true });
+    assert.equal((await (await fetch(`${base}/api/config`)).json()).party, true, 'the login page offers the wish list without a PIN');
+    queue.setParty({ enabled: false });
     const a = await (await call('GET', '/api/airplay')).json();
     assert.deepEqual(a, { available: true, active: false, playing: false, crossfade: 0, speakers: outputs, error: null, owntone: { url: 'http://nas:3689', version: '29.4' } });
     // the speakers page shows OwnTone's state and the reason when it is down

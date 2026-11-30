@@ -274,3 +274,36 @@ body.guest main { max-width: 640px; }
 .login input { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.1rem; text-align: center; }
 
 .small { font-size: .85rem; }
+
+/* player bar: cover and title lead to the queue (or the stations) */
+.np-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: inherit; text-decoration: none; border-radius: 10px; }
+.np-link:hover .np-title { text-decoration: underline; }
+.np-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* output picker: this browser or the AirPlay speakers */
+.out { position: relative; display: flex; align-items: center; }
+.out[hidden] { display: none; }
+.out.on #btn-out { color: var(--accent); }
+.out-pop { display: none; }
+.out.open .out-pop {
+  display: block; position: absolute; right: 0; bottom: calc(100% + 8px); width: min(320px, calc(100vw - 24px));
+  max-height: 70vh; overflow: auto;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 14px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); z-index: 30;
+}
+.out-head { font-weight: 700; margin-bottom: 8px; }
+.out-opt {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; margin: 4px 0;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.out-opt:disabled { cursor: not-allowed; opacity: .6; }
+.out-opt .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
+.out-opt.active { border-color: var(--accent); font-weight: 600; }
+.out-opt.active .dot { background: var(--accent); border-color: var(--accent); }
+.out-spk { list-style: none; margin: 8px 0 0; padding: 0; }
+.out-spk li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.out-spk label.check { margin: 6px 0; min-width: 0; }
+.out-spk label.check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-spk input[type=range] { width: 110px; accent-color: var(--accent); }
+.out-more { display: inline-block; margin-top: 8px; }
+.out .warn.small { padding: 8px 10px; margin: 8px 0 0; }
