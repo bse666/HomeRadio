@@ -1,0 +1,23 @@
+FROM node:22-alpine
+
+ENV NODE_ENV=production \
+    HOMERADIO_PORT=8420 \
+    HOMERADIO_MUSIC_DIR=/music \
+    HOMERADIO_DATA_DIR=/data
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY src ./src
+COPY public ./public
+
+# Läuft mit jeder UID, die der Host vorgibt (TrueNAS-Apps: 568:568);
+# /data muss nur für diesen Benutzer beschreibbar sein.
+RUN mkdir -p /data /music && chmod 0777 /data
+
+USER 568:568
+EXPOSE 8420
+VOLUME ["/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${HOMERADIO_PORT}/api/health" >/dev/null || exit 1
+CMD ["node", "--disable-warning=ExperimentalWarning", "src/server.js"]

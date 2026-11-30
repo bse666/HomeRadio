@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HomeRadio</title>
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="HomeRadio">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">
+      <img src="/icons/icon.svg" alt="" width="28" height="28">
+      <span>HomeRadio</span>
+    </a>
+    <form class="search" role="search" id="search-form">
+      <input type="search" id="search" placeholder="Suchen …" aria-label="Bibliothek durchsuchen" autocomplete="off">
+    </form>
+  </header>
+
+  <nav class="tabs" aria-label="Bereiche">
+    <a href="#/" data-tab="home">Start</a>
+    <a href="#/genres" data-tab="genres">Genres</a>
+    <a href="#/artists" data-tab="artists">Künstler</a>
+    <a href="#/albums" data-tab="albums">Alben</a>
+    <a href="#/queue" data-tab="queue">Warteschlange</a>
+    <a href="#/settings" data-tab="settings">Einstellungen</a>
+  </nav>
+
+  <main id="view" tabindex="-1"></main>
+
+  <footer class="player" id="player" hidden>
+    <input type="range" id="seek" class="seek" min="0" max="1000" value="0" step="1" aria-label="Position">
+    <div class="player-row">
+      <img id="np-cover" class="np-cover" alt="" width="48" height="48">
+      <div class="np-text">
+        <div id="np-title" class="np-title"></div>
+        <div id="np-artist" class="np-artist"></div>
+      </div>
+      <span id="np-time" class="np-time">0:00</span>
+      <div class="controls">
+        <button id="btn-prev" class="icon-btn" aria-label="Zurück">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg>
+        </button>
+        <button id="btn-play" class="icon-btn play" aria-label="Abspielen">
+          <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+          <svg viewBox="0 0 24 24" class="i-pause"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <button id="btn-next" class="icon-btn" aria-label="Weiter">
+          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <audio id="audio" preload="auto"></audio>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
