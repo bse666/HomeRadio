@@ -122,12 +122,22 @@ const player = {
   get current() { return queue.state?.current ?? null; },
   /** A live station playing instead of the queue, or null. */
   get radio() { return queue.state?.radio ?? null; },
+  /** The server's AirPlay zone plays; browsers only control it. */
+  get zone() { return queue.state?.airplay?.active ? queue.state.airplay : null; },
   get playing() { return !this.el.paused; },
 
   /** Called on every queue change: follow the server's current item. */
   sync() {
     const cur = this.current;
     this.render();
+    if (this.zone) {
+      // the speakers play now: this browser stays quiet and only shows the state
+      if (this.loadedItem || this.playing) { this.stopAll(); this.loadedItem = null; }
+      setPlaying(this.zone.playing);
+      this.wasZone = true;
+      return;
+    }
+    if (this.wasZone) { this.wasZone = false; setPlaying(false); } // AirPlay ended: back to this browser, paused
     if (!this.isOutput) return;
     const radio = this.radio;
     if (radio) {
@@ -283,6 +293,7 @@ const player = {
   },
 
   toggle() {
+    if (this.zone) { api(`/airplay/${this.zone.playing ? 'pause' : 'play'}`, { method: 'POST' }).catch(() => {}); return; }
     if (!this.current && !this.radio) return;
     if (!this.isOutput) {
       this.isOutput = true;
@@ -304,6 +315,7 @@ const player = {
 
   /** Stop: ends playback and goes back to the start of the track; a station's connection is closed. */
   stop() {
+    if (this.zone) { api('/airplay/pause', { method: 'POST' }).catch(() => {}); return; }
     this.cancelFade();
     this.dropPreload();
     localStorage.removeItem(POS_KEY);
@@ -354,7 +366,7 @@ const player = {
   },
   prev() {
     if (this.radio) { this.stopRadio(); return; }
-    if (this.isOutput && this.el.currentTime > 4) { this.el.currentTime = 0; return; }
+    if (!this.zone && this.isOutput && this.el.currentTime > 4) { this.el.currentTime = 0; return; }
     queue.prev(this.current?.id ?? null);
   },
 
@@ -363,9 +375,12 @@ const player = {
     const radio = this.radio;
     playerEl.hidden = !item && !radio;
     playerEl.classList.toggle('live', !!radio);
+    playerEl.classList.toggle('zone', !!this.zone);
     document.body.classList.toggle('has-player', !!(item || radio));
-    $('#np-remote').hidden = this.isOutput;
-    $('#vol').hidden = !canSetVolume || !this.isOutput;
+    const zone = this.zone;
+    $('#np-remote').hidden = this.isOutput && !zone;
+    $('#np-remote').textContent = tText(zone ? 'player.onSpeakers' : 'player.otherDevice');
+    $('#vol').hidden = !canSetVolume || !this.isOutput || !!zone;
     if (radio) {
       $('#np-title').textContent = radio.title || radio.name;
       $('#np-artist').textContent = radio.title ? radio.name : tText('radio.live');
@@ -382,8 +397,6 @@ const player = {
     const tr = item.track;
     $('#np-title').textContent = tr.title;
     $('#np-artist').textContent = [artistName(tr.artist), tr.album].filter(Boolean).join(' · ');
-    $('#np-remote').hidden = this.isOutput;
-    $('#vol').hidden = !canSetVolume || !this.isOutput;
     const img = $('#np-cover');
     img.onerror = null;
     if (tr.hasCover) { img.src = coverUrl(tr.albumId); img.style.visibility = ''; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
@@ -697,6 +710,58 @@ function bindRadio() {
   });
 }
 
+// ---------- AirPlay speakers ----------
+function speakersHtml(a) {
+  if (!a.available) return `<h1>${t('nav.speakers')}</h1><p class="muted">${t('speakers.notSetUp')}</p>`;
+  const list = a.speakers.length
+    ? `<ul class="list speakers">${a.speakers.map((s) => `
+      <li class="speaker${s.selected ? ' on' : ''}">
+        <button class="chip${s.selected ? ' active' : ''}" data-spk-toggle="${esc(s.id)}" aria-pressed="${s.selected}">${t(s.selected ? 'speakers.on' : 'speakers.off')}</button>
+        <span class="main"><div>${esc(s.name)}</div>${s.needsPin ? `<div class="sub warn-text">${t('speakers.needsPin')}</div>` : ''}</span>
+        <input type="range" min="0" max="100" value="${s.volume}" data-spk-volume="${esc(s.id)}" aria-label="${esc(tText('speakers.volume', { name: s.name }))}">
+        ${s.needsPin ? `<form class="pin" data-spk-pin="${esc(s.id)}"><input type="text" inputmode="numeric" maxlength="8" placeholder="PIN" aria-label="${esc(tText('speakers.pin', { name: s.name }))}"><button class="btn" type="submit">${t('speakers.pair')}</button></form>` : ''}
+      </li>`).join('')}</ul>`
+    : `<p class="muted">${t('speakers.none')}</p>`;
+  return `
+    <h1>${t('nav.speakers')}</h1>
+    <p class="muted">${t('speakers.hint')}</p>
+    <div class="actions">
+      ${a.active
+        ? `<span class="badge on-air">${t(a.playing ? 'speakers.playing' : 'speakers.paused')}</span><button class="btn" data-zone="stop">${t('speakers.stop')}</button>`
+        : `<button class="btn primary" data-zone="start"${a.speakers.some((s) => s.selected) ? '' : ' disabled'}>${t('speakers.start')}</button>`}
+      <button class="btn" data-zone="refresh">${t('speakers.refresh')}</button>
+    </div>
+    ${a.error ? `<p class="warn">${t('speakers.unreachable')}</p>` : ''}
+    ${!a.active && !a.speakers.some((s) => s.selected) && a.speakers.length ? `<p class="muted">${t('speakers.pickFirst')}</p>` : ''}
+    ${list}
+    <h2>${t('settings.crossfade')}</h2>
+    <p class="muted">${t('speakers.crossfadeHint')}</p>
+    <div class="chips">${FADE_CHOICES.map((sec) => `<button class="chip${sec === a.crossfade ? ' active' : ''}" data-zone-fade="${sec}">${sec ? t('settings.crossfadeSeconds', { n: sec }) : t('settings.crossfadeOff')}</button>`).join('')}</div>
+    <p id="spk-msg" class="warn" role="status" hidden></p>`;
+}
+
+function bindSpeakers() {
+  const msg = (text) => { const el = $('#spk-msg'); if (el) { el.hidden = !text; el.textContent = text || ''; } };
+  const run = async (fn, { reload = true } = {}) => {
+    try { await fn(); if (reload) route(); } catch (e) { msg(e.message); }
+  };
+  $$('[data-zone]', view).forEach((b) => b.addEventListener('click', () => run(async () => {
+    if (b.dataset.zone === 'refresh') return;
+    b.disabled = true;
+    await api(`/airplay/${b.dataset.zone}`, { method: 'POST' });
+  })));
+  $$('[data-spk-toggle]', view).forEach((b) => b.addEventListener('click', () => run(() =>
+    api(`/airplay/speakers/${enc(b.dataset.spkToggle)}`, { method: 'PUT', body: { selected: b.getAttribute('aria-pressed') !== 'true' } }))));
+  $$('[data-spk-volume]', view).forEach((r) => r.addEventListener('change', () => run(() =>
+    api(`/airplay/speakers/${enc(r.dataset.spkVolume)}`, { method: 'PUT', body: { volume: Number(r.value) } }), { reload: false })));
+  $$('[data-spk-pin]', view).forEach((f) => f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    run(() => api(`/airplay/speakers/${enc(f.dataset.spkPin)}`, { method: 'PUT', body: { pin: $('input', f).value, selected: true } }));
+  }));
+  $$('[data-zone-fade]', view).forEach((b) => b.addEventListener('click', () => run(() =>
+    api('/airplay/settings', { method: 'PUT', body: { crossfade: Number(b.dataset.zoneFade) } }))));
+}
+
 // ---------- views ----------
 const views = {
   async home() {
@@ -797,6 +862,11 @@ const views = {
         ${r.tracks.length ? `<h2>${t('nav.tracks')}</h2>${trackRows(r.tracks, { thumbs: true })}` : ''}`,
       tracks: r.tracks,
     };
+  },
+
+  async speakers() {
+    const a = await api('/airplay');
+    return { html: speakersHtml(a), after: bindSpeakers };
   },
 
   async radio() {
@@ -1083,5 +1153,6 @@ applyI18n(document);
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
 const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ dj: true }));
 if (cfg.dj) connectEvents();
+$('.tabs a[data-tab="speakers"]').hidden = !cfg.airplay;
 route();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

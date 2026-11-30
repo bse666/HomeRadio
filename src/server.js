@@ -10,14 +10,21 @@ import { PlayQueue } from './queue.js';
 import { DjAuth } from './auth.js';
 import { Analyzer } from './analyzer.js';
 import { appVersion } from './version.js';
+import { OwnTone } from './owntone.js';
+import { AirPlayZone } from './airplay.js';
+import { Radio } from './radio.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createServer({
   db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de',
-  auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR, radio,
+  auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR, radio, airplay = null,
 }) {
-  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth, ...(radio ? { radio } : {}) });
+  if (airplay) {
+    queue.airplayState = () => airplay.state();
+    airplay.on('state', () => queue.touch());
+  }
+  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth, airplay, ...(radio ? { radio } : {}) });
   return http.createServer((req, res) => {
     let url;
     try {
@@ -55,8 +62,21 @@ export function main() {
   const scanner = new Scanner(db, { ...config, log: (m) => console.log(`[scan] ${m}`) });
   const analyzer = new Analyzer(db, { ffmpeg: config.ffmpeg, enabled: config.analysis, log: (m) => console.log(`[analysis] ${m}`) });
   const addresses = new AddressBook(config.settingsFile, config.baseUrl);
+  const queue = new PlayQueue(db);
+  const radio = new Radio(db, { userAgent: `HomeRadio/${appVersion()}` });
+  let airplay = null;
+  if (config.owntoneUrl) {
+    const saved = (() => { try { return JSON.parse(db.prepare("SELECT value FROM kv WHERE key = 'airplay'").get()?.value ?? '{}'); } catch { return {}; } })();
+    airplay = new AirPlayZone({
+      queue, radio, owntone: new OwnTone(config.owntoneUrl), ffmpeg: config.ffmpeg, streamBase: config.airplayStreamBase, settings: saved,
+      pathOf: (id) => db.prepare('SELECT path FROM tracks WHERE id = ?').get(id)?.path,
+      log: (m) => console.log(`[airplay] ${m}`),
+    });
+    console.log(`[airplay] OwnTone at ${config.owntoneUrl}, stream for OwnTone at ${config.airplayStreamBase}`);
+  }
   const server = createServer({
     db, scanner, analyzer, coverDir: config.coverDir, addresses, language: config.language, auth: new DjAuth(config.djPin),
+    queue, radio, airplay,
   });
   server.listen(config.port, config.host, () => {
     console.log(`HomeRadio ${appVersion()} listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
@@ -66,6 +86,7 @@ export function main() {
   scanAndAnalyze();
   if (config.scanIntervalMin > 0) setInterval(scanAndAnalyze, config.scanIntervalMin * 60_000).unref();
   const stop = () => {
+    airplay?.stop();
     server.close(() => { db.close(); process.exit(0); });
     server.closeAllConnections(); // open event streams would keep close() waiting
   };

@@ -96,6 +96,11 @@ export class PlayQueue extends EventEmitter {
     this.#kvSet('radio', {});
   }
 
+  /** Announces a change that lives outside the queue tables (e.g. the AirPlay zone state). */
+  touch() {
+    this.#changed();
+  }
+
   #changed() {
     this.version++;
     this.emit('change', this.version);
@@ -349,6 +354,7 @@ export class PlayQueue extends EventEmitter {
       auto: this.autoSettings,
       party: this.party,
       radio: this.radio,
+      airplay: this.airplayState?.() ?? null,
     };
   }
 }

@@ -48,6 +48,8 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_MUSIC_DIR` | `/music` | Musikordner im Container |
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
+| `HOMERADIO_OWNTONE_URL` | *(leer)* | Adresse von OwnTone für AirPlay vom Server; leer = aus (Compose: `http://host.docker.internal:3689`) |
+| `HOMERADIO_AIRPLAY_STREAM_BASE` | `http://127.0.0.1:<Port>` | Adresse, unter der OwnTone den HomeRadio-Strom abholt |
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
@@ -65,7 +67,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `GET /api/stats`, `/api/genres`, `/api/artists?genre=`, `/api/albums?genre=&artist=`, `/api/albums/:id`,
 `/api/albums/:id/cover`, `/api/tracks?genre=&artist=&shuffle=1&limit=`, `/api/search?q=`,
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
-`GET /api/config`, `GET /api/version`, `GET|POST /api/radio`, `GET /api/radio/search`, `POST /api/radio/:id/play`, `POST /api/radio/stop`, `GET /api/radio/:id/stream`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
+`GET /api/config`, `GET /api/version`, `GET /api/airplay`, `POST /api/airplay/{start,stop,play,pause}`, `PUT /api/airplay/speakers/:id`, `PUT /api/airplay/settings`, `GET|POST /api/radio`, `GET /api/radio/search`, `POST /api/radio/:id/play`, `POST /api/radio/stop`, `GET /api/radio/:id/stream`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
@@ -165,8 +167,16 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 
 ### HomePod / Lautsprecher
 - [x] Weg 1: PWA auf dem iPhone, Ausgabe im Kontrollzentrum per AirPlay auf den HomePod
-- [ ] Weg 2: serverseitig AirPlay 2 (z. B. OwnTone als Ausgabe-Dienst, Host-Netzwerk für mDNS);
-      Sender laufen dann dauerhaft auf HomePods, Handy nur Fernbedienung, mehrere Räume
+- [x] Weg 2: AirPlay vom Server, eine Zone (Sven, 2026-11-30): `src/airplay.js` spielt die Warteschlange
+      (inkl. Überblenden auf dem Server, Radio) selbst ab. ffmpeg dekodiert je Titel zu PCM (44,1 kHz,
+      s16le, stereo), JS mischt Überblendungen, ein Taktgeber hält die Ausgabe 2 s vor Echtzeit, ein
+      zweites ffmpeg kodiert MP3. OwnTone (zweiter Container, Host-Netzwerk für mDNS) holt den Strom unter
+      `/api/airplay/stream/<token>.mp3` (öffentlich nur mit Zufalls-Token) und spielt ihn auf die
+      gewählten Lautsprecher. Steuerung komplett in HomeRadio (Tab „Lautsprecher“, nur sichtbar mit
+      `HOMERADIO_OWNTONE_URL`): starten/beenden, Lautsprecher an/aus, Lautstärke je Gerät, PIN-Kopplung,
+      eigenes Überblenden. Läuft die Zone, sind alle Browser Fernbedienungen (Snapshot `airplay`).
+      Nicht auf echter TrueNAS-Hardware getestet: OwnTone-Konfiguration (Compose `configs`), Avahi im
+      Container neben dem Avahi des Hosts. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
 - [ ] Später: Sonos/Chromecast/DLNA, Sleep-Timer, Wecker
 
 ## Offene Punkte

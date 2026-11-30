@@ -38,12 +38,58 @@ services:
       HOMERADIO_ANALYSIS: ${HOMERADIO_ANALYSIS:-true}
       # Minuten zwischen automatischen Scans der Musik, 0 = nur beim Start
       HOMERADIO_SCAN_INTERVAL_MINUTES: ${HOMERADIO_SCAN_INTERVAL_MINUTES:-60}
+      # AirPlay vom Server (HomePods) über den Dienst "owntone" unten. Leer = aus.
+      HOMERADIO_OWNTONE_URL: ${HOMERADIO_OWNTONE_URL-http://host.docker.internal:3689}
+      # Adresse, unter der OwnTone (Host-Netzwerk) den HomeRadio-Strom abholt
+      HOMERADIO_AIRPLAY_STREAM_BASE: http://127.0.0.1:${HOMERADIO_PORT:-8420}
+    extra_hosts:
+      # damit HomeRadio OwnTone im Host-Netzwerk erreicht
+      - "host.docker.internal:host-gateway"
     volumes:
       # Einstellungen, Bibliotheks-Datenbank, Cover
       - homeradio-data:/data
       # Optional: lokale Musik, nur lesend. Ohne MUSIC_DIR bleibt sie leer.
       - ${MUSIC_DIR:-homeradio-music}:/music:ro
 
+  # AirPlay 2 für HomePods: OwnTone schickt den Strom von HomeRadio an die Lautsprecher.
+  # Bedienung komplett in HomeRadio unter "Lautsprecher"; OwnTones eigene Seite braucht man nicht.
+  # Host-Netzwerk ist nötig, damit die Lautsprecher per mDNS/Bonjour gefunden werden.
+  # Wer kein AirPlay braucht, kann diesen Dienst weglassen und HOMERADIO_OWNTONE_URL leer setzen.
+  owntone:
+    image: docker.io/owntone/owntone:${OWNTONE_TAG:-latest}
+    container_name: homeradio-owntone
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      UID: ${PUID:-568}
+      GID: ${PGID:-568}
+    configs:
+      - source: owntone-conf
+        target: /etc/owntone/owntone.conf
+    volumes:
+      - owntone-cache:/var/cache/owntone
+      - owntone-media:/srv/media
+
+configs:
+  # minimale OwnTone-Einstellungen; HomeRadio liefert die Musik als Strom, OwnTone braucht keine Bibliothek
+  owntone-conf:
+    content: |
+      general {
+        uid = "owntone"
+        db_path = "/var/cache/owntone/database.db"
+        cache_path = "/var/cache/owntone/cache.db"
+        logfile = "/dev/stderr"
+        trusted_networks = { "lan", "localhost" }
+        ipv6 = no
+      }
+      library {
+        name = "HomeRadio"
+        port = 3689
+        directories = { "/srv/media" }
+      }
+
 volumes:
   homeradio-data:
   homeradio-music:
+  owntone-cache:
+  owntone-media:
