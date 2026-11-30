@@ -197,7 +197,7 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
   padding: 10px 14px; border-radius: var(--radius);
   background: #4a2a00; color: #ffe2b8; border: 1px solid #8a5200;
 }
-@media (prefers-color-scheme: light) { .warn { background: #fff1dc; color: #5a3000; border-color: #e0a040; } }
+@media (prefers-color-scheme: light) { .warn { background: #fff1dc; color: #5a3000; border-color: #e0a040; } .warn code { background: rgba(0,0,0,.08); } }
 .warn code { background: rgba(0,0,0,.25); color: inherit; }
 code { background: var(--surface-2); color: var(--text); padding: 1px 6px; border-radius: 6px; }
 .field { display: flex; gap: 8px; flex-wrap: wrap; }

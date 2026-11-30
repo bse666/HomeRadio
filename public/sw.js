@@ -1,5 +1,5 @@
 // Service worker: keeps the app shell available offline. API and audio always come from the server.
-const CACHE = 'homeradio-v10';
+const CACHE = 'homeradio-v11';
 const SHELL = ['/wish', '/wish.js', '/', '/index.html', '/style.css', '/app.js', '/i18n.js', '/live.js', '/locales/de.json', '/locales/en.json', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {

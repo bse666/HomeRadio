@@ -29,7 +29,9 @@ export class OwnTone {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {
-      throw new OwnToneError(`OwnTone not reachable: ${e.message}`);
+      // fetch only says "fetch failed"; the cause tells refused connection, unknown host or timeout apart
+      const why = e.cause?.code ?? e.cause?.message ?? e.message;
+      throw new OwnToneError(`OwnTone not reachable at ${this.baseUrl}: ${why}`);
     }
     if (!res.ok) throw new OwnToneError(`OwnTone answered ${res.status}`);
     if (res.status === 204) return null;
@@ -69,6 +71,12 @@ export class OwnTone {
   async stop() {
     await this.#call('PUT', '/api/player/stop');
     await this.#call('PUT', '/api/queue/clear');
+  }
+
+  /** OwnTone's own settings; used as a cheap "is it up" check that also gives the version. */
+  async info() {
+    const c = await this.#call('GET', '/api/config');
+    return { version: c?.version ?? null };
   }
 
   player() {

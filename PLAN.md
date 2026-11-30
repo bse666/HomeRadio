@@ -50,6 +50,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
 | `HOMERADIO_OWNTONE_URL` | *(leer)* | Adresse von OwnTone für AirPlay vom Server; leer = aus (Compose: `http://host.docker.internal:3689`) |
 | `HOMERADIO_AIRPLAY_STREAM_BASE` | `http://127.0.0.1:<Port>` | Adresse, unter der OwnTone den HomeRadio-Strom abholt |
+| `OWNTONE_DIAG` | `0` | Nur Compose, Dienst `owntone`: `1` = nach einem Startfehler weiterlaufen, damit das Log sichtbar bleibt |
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
@@ -177,7 +178,12 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       eigenes Überblenden. Läuft die Zone, sind alle Browser Fernbedienungen (Snapshot `airplay`).
       Das OwnTone-Image startet sonst per OpenRC, das auf TrueNAS am read-only `/sys/fs/cgroup`
       scheitert (v0.6.0); seit v0.6.1 startet der Compose-Entrypoint dbus, Avahi und `owntone -f` selbst
-      (CI prüft das mit read-only cgroup). Noch offen: Avahi im Container neben dem Avahi des Hosts,
+      (CI prüft das mit read-only cgroup). Seit v0.6.2 liegt das Startskript als Compose-`config`
+      unter `/homeradio-owntone.sh`: es meldet jeden Schritt (`[homeradio-owntone] …`), prüft
+      Config, Schreibrechte, Port 3689 und Avahi und nennt beim Abbruch den Grund;
+      `OWNTONE_DIAG=1` lässt den Container nach einem Fehler weiterlaufen. Healthcheck über die
+      OwnTone-API (der des Images fragt OpenRC). MPD und Websocket von OwnTone sind aus. Der Tab
+      „Lautsprecher“ zeigt OwnTone-Version und Adresse bzw. die genaue Fehlermeldung. Noch offen: Avahi im Container neben dem Avahi des Hosts,
       echte HomePods. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
 - [ ] Später: Sonos/Chromecast/DLNA, Sleep-Timer, Wecker
 

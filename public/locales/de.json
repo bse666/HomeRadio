@@ -169,5 +169,7 @@
   "speakers.none": "Noch keine AirPlay-Lautsprecher gefunden. Sie müssen im selben Netz eingeschaltet sein.",
   "speakers.pickFirst": "Schalte zuerst mindestens einen Lautsprecher an.",
   "speakers.unreachable": "OwnTone ist nicht erreichbar. Läuft der Container und stimmt HOMERADIO_OWNTONE_URL?",
-  "speakers.crossfadeHint": "Überblenden für die AirPlay-Wiedergabe, unabhängig von den Einstellungen der Browser."
+  "speakers.crossfadeHint": "Überblenden für die AirPlay-Wiedergabe, unabhängig von den Einstellungen der Browser.",
+  "speakers.status": "OwnTone {version} läuft ({url}).",
+  "speakers.logsHint": "Ursache steht im Log des Containers: <code>docker logs homeradio-owntone</code> (TrueNAS: App → Logs von „owntone“). Beendet sich der Container sofort, <code>OWNTONE_DIAG=1</code> setzen: dann läuft er nach dem Fehler weiter und die Meldung bleibt sichtbar."
 }

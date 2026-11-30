@@ -63,6 +63,17 @@ jobs:
           # mDNS is needed to find the speakers: dbus and avahi must run next to OwnTone
           docker exec homeradio-owntone pgrep avahi-daemon
           docker exec homeradio-owntone pgrep -x dbus-daemon
+          # the start script logs its steps; the healthcheck asks the OwnTone API, not OpenRC
+          docker logs homeradio-owntone 2>&1 | grep -F '[homeradio-owntone] starting owntone'
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' homeradio-owntone)" = healthy ] && break
+            sleep 3
+          done
+          docker inspect -f '{{.State.Health.Status}}' homeradio-owntone | grep -x healthy
+          # a second instance must stop with a readable reason (here: port 3689 taken)
+          ! timeout 60 docker compose -f docker-compose.truenas.yml run --rm --no-deps owntone > conflict.log 2>&1
+          cat conflict.log
+          grep -F 'ERROR: port 3689 is already in use' conflict.log
           docker run -d --name hr2 -p 8421:8420 --add-host host.docker.internal:host-gateway \
             -e HOMERADIO_OWNTONE_URL=http://host.docker.internal:3689 homeradio:ci
           for i in $(seq 1 30); do curl -fs http://localhost:8421/api/health && break; sleep 1; done
