@@ -7,13 +7,16 @@ import { Scanner } from './scanner.js';
 import { createApi, sendFile } from './api.js';
 import { AddressBook } from './address.js';
 import { PlayQueue } from './queue.js';
+import { DjAuth } from './auth.js';
+import { Analyzer } from './analyzer.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createServer({
-  db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de', publicDir = PUBLIC_DIR,
+  db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de',
+  auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR,
 }) {
-  const api = createApi({ db, scanner, coverDir, addresses, queue, language });
+  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth });
   return http.createServer((req, res) => {
     let url;
     try {
@@ -34,7 +37,8 @@ export function createServer({
       res.writeHead(400);
       return res.end();
     }
-    const file = path.join(publicDir, path.normalize(rel === '/' ? '/index.html' : rel));
+    const page = { '/': '/index.html', '/wish': '/wish.html', '/wish/': '/wish.html' }[rel] ?? rel;
+    const file = path.join(publicDir, path.normalize(page));
     if (!file.startsWith(publicDir + path.sep)) {
       res.writeHead(403);
       return res.end();
@@ -48,15 +52,18 @@ export function main() {
   const config = loadConfig();
   const db = openDb(config.dbFile);
   const scanner = new Scanner(db, { ...config, log: (m) => console.log(`[scan] ${m}`) });
+  const analyzer = new Analyzer(db, { ffmpeg: config.ffmpeg, enabled: config.analysis, log: (m) => console.log(`[analysis] ${m}`) });
   const addresses = new AddressBook(config.settingsFile, config.baseUrl);
-  const server = createServer({ db, scanner, coverDir: config.coverDir, addresses, language: config.language });
+  const server = createServer({
+    db, scanner, analyzer, coverDir: config.coverDir, addresses, language: config.language, auth: new DjAuth(config.djPin),
+  });
   server.listen(config.port, config.host, () => {
     console.log(`HomeRadio listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
   });
-  scanner.scan().catch((e) => console.error(e));
-  if (config.scanIntervalMin > 0) {
-    setInterval(() => scanner.scan().catch((e) => console.error(e)), config.scanIntervalMin * 60_000).unref();
-  }
+  // analysis runs after each scan, in the background, one file at a time
+  const scanAndAnalyze = () => scanner.scan().then(() => analyzer.run()).catch((e) => console.error(e));
+  scanAndAnalyze();
+  if (config.scanIntervalMin > 0) setInterval(scanAndAnalyze, config.scanIntervalMin * 60_000).unref();
   const stop = () => {
     server.close(() => { db.close(); process.exit(0); });
     server.closeAllConnections(); // open event streams would keep close() waiting

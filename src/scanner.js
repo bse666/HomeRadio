@@ -9,6 +9,8 @@ export const AUDIO_EXT = new Map([
   ['.opus', 'audio/ogg'], ['.wav', 'audio/wav'], ['.aiff', 'audio/aiff'],
   ['.aif', 'audio/aiff'], ['.wma', 'audio/x-ms-wma'],
 ]);
+// Bump when the way tags are read changes, so the next scan re-reads every file once.
+const SCAN_VERSION = 3;
 const COVER_NAMES = ['cover', 'folder', 'front', 'album', 'albumart'];
 const COVER_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
@@ -59,7 +61,8 @@ async function findFolderCover(dir) {
 }
 
 export class Scanner {
-  constructor(db, { musicDir, coverDir, log = () => {} }) {
+  constructor(db, { musicDir, coverDir, folderGenre = true, log = () => {} }) {
+    this.folderGenre = folderGenre;
     this.db = db;
     this.musicDir = musicDir;
     this.coverDir = coverDir;
@@ -77,10 +80,10 @@ export class Scanner {
       setAlbumYear: db.prepare('UPDATE albums SET year = ? WHERE id = ? AND year IS NULL'),
       setCover: db.prepare('UPDATE albums SET cover = ? WHERE id = ?'),
       insTrack: db.prepare(`INSERT INTO tracks
-        (path, mtime, size, title, artist, album_id, genre, year, track_no, disc_no, duration, mime)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+        (path, mtime, size, title, artist, album_id, genre, year, track_no, disc_no, duration, mime, tag_bpm, tag_key)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
       updTrack: db.prepare(`UPDATE tracks SET mtime = ?, size = ?, title = ?, artist = ?, album_id = ?,
-        genre = ?, year = ?, track_no = ?, disc_no = ?, duration = ?, mime = ? WHERE id = ?`),
+        genre = ?, year = ?, track_no = ?, disc_no = ?, duration = ?, mime = ?, tag_bpm = ?, tag_key = ? WHERE id = ?`),
       allPaths: db.prepare('SELECT id, path FROM tracks'),
       delTrack: db.prepare('DELETE FROM tracks WHERE id = ?'),
       orphanAlbums: db.prepare('SELECT id, cover FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)'),
@@ -99,6 +102,10 @@ export class Scanner {
     const s = this.status;
     Object.assign(s, { running: true, added: 0, updated: 0, removed: 0, errors: 0, scanned: 0, startedAt: new Date().toISOString() });
     const seen = new Set();
+    // Re-read all files once if the reader or the folder-genre setting changed since the last scan.
+    const stamp = JSON.stringify({ version: SCAN_VERSION, folderGenre: this.folderGenre });
+    const last = this.db.prepare("SELECT value FROM kv WHERE key = 'scan'").get()?.value;
+    this.force = last !== stamp;
     try {
       await fs.mkdir(this.coverDir, { recursive: true });
       for await (const file of walk(this.musicDir)) {
@@ -121,6 +128,7 @@ export class Scanner {
         this.q.delAlbum.run(a.id);
         if (a.cover) await fs.rm(path.join(this.coverDir, a.cover), { force: true });
       }
+      this.db.prepare("INSERT INTO kv (key, value) VALUES ('scan', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(stamp);
     } finally {
       s.running = false;
       s.lastRun = new Date().toISOString();
@@ -132,7 +140,7 @@ export class Scanner {
   async #scanFile(file) {
     const st = await fs.stat(file);
     const existing = this.q.getTrack.get(file);
-    if (existing && existing.mtime === st.mtimeMs && existing.size === st.size) return;
+    if (!this.force && existing && existing.mtime === st.mtimeMs && existing.size === st.size) return;
 
     const meta = await parseFile(file, { duration: false });
     const c = meta.common;
@@ -143,7 +151,8 @@ export class Scanner {
     const artist = clean(c.artist) || clean(c.albumArtist) || UNKNOWN_ARTIST;
     const albumArtist = clean(c.albumArtist) || artist;
     const albumTitle = clean(c.album) || path.basename(dir);
-    const genre = normalizeGenre(c.genres);
+    let genre = normalizeGenre(c.genres);
+    if (genre === UNKNOWN_GENRE && this.folderGenre) genre = this.#genreFromFolder(file) ?? genre;
     const year = Number.isInteger(c.year) ? c.year : null;
     const albumKey = `${albumArtist.toLowerCase()}\u001f${albumTitle.toLowerCase()}`;
 
@@ -163,6 +172,7 @@ export class Scanner {
       title, artist, album.id, genre, year,
       c.trackNumber ?? null, c.discNumber ?? null,
       meta.format.duration ?? null, AUDIO_EXT.get(ext.toLowerCase()),
+      Number(c.bpm) > 0 ? Number(c.bpm) : null, clean(c.key) || null,
     ];
     if (existing) {
       this.q.updTrack.run(st.mtimeMs, st.size, ...values, existing.id);
@@ -171,6 +181,12 @@ export class Scanner {
       this.q.insTrack.run(file, st.mtimeMs, st.size, ...values);
       this.status.added++;
     }
+  }
+
+  /** Fallback for files without a genre tag: the top-level folder below the music folder (Rock/Band/Album/01.mp3 → Rock). */
+  #genreFromFolder(file) {
+    const parts = path.relative(this.musicDir, file).split(path.sep);
+    return parts.length >= 2 && parts[0] && parts[0] !== '..' ? normalizeGenre([parts[0]]) : null;
   }
 
   async #saveCover(albumId, pictures, dir) {

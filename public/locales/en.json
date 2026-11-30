@@ -108,5 +108,21 @@
   "settings.lastScan": "{tracks} tracks · last scan: {when}",
   "settings.never": "never",
   "error.server": "Server not reachable",
-  "nav.tracks": "Tracks"
+  "nav.tracks": "Tracks",
+  "party.scan": "Scan with your phone to request songs",
+  "party.qrAlt": "QR code for the request page",
+  "wish.pageTitle": "Song request",
+  "wish.nowPlaying": "Now playing",
+  "login.title": "DJ PIN",
+  "login.hint": "This area is protected. Enter the PIN set in HOMERADIO_DJ_PIN.",
+  "login.pin": "PIN",
+  "login.submit": "Unlock",
+  "login.wrong": "Wrong PIN.",
+  "auto.transitions": "Transitions",
+  "auto.transitions.off": "Ignore, similarity only",
+  "auto.transitions.normal": "Prefer smooth transitions",
+  "auto.transitions.mix": "DJ mix: transitions count most",
+  "auto.analysis": "Analysis: {done} of {total} tracks",
+  "auto.analysisRunning": "running",
+  "auto.analysisOff": "Analysis off: ffmpeg not found or HOMERADIO_ANALYSIS=false."
 }

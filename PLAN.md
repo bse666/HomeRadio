@@ -10,7 +10,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
   - `src/config.js` – Umgebungsvariablen (`HOMERADIO_*`)
   - `src/db.js` – SQLite-Schema (`albums`, `tracks`) in `/data/homeradio.db`
   - `src/scanner.js` – liest `/music` rekursiv, Tags + Cover (eingebettet oder `cover.jpg`/`folder.jpg`),
-    inkrementell über mtime/Größe, entfernt gelöschte Dateien und leere Alben
+    inkrementell über mtime/Größe; Genre aus dem Tag, sonst oberster Ordner (abschaltbar), entfernt gelöschte Dateien und leere Alben
   - `src/address.js` – Adresse für andere Geräte (wie HomeTV, siehe unten)
   - `src/queue.js` – gemeinsame Warteschlange auf dem Server (Tabellen `queue_items`, `history`, `kv`),
     DJ-Aktionen, Party-Wünsche, Event `change` → Server-Sent Events `/api/events`
@@ -22,6 +22,8 @@ self-hosted auf dem Heimserver, mobil als PWA.
   Alle Seiten folgen der Server-Warteschlange per SSE. Das Gerät, auf dem zuletzt „Abspielen“ gedrückt
   wurde, ist die Ausgabe (localStorage `homeradio.output`); andere Geräte sind Fernbedienung/DJ-Pult.
   `next` schickt die Item-ID mit, damit zwei Geräte nicht doppelt weiterschalten.
+  Unsichtbare Tabs schließen ihren Event-Stream (`public/live.js`), sonst blockieren mehrere Tabs die
+  ~6 Verbindungen pro Host und die Musik bricht ab; ein verstecktes Ausgabe-Tab fragt alle 15 s nach.
 - **Sprachen:** Code, Kommentare, Logs und Tests auf Englisch. Oberfläche über `public/i18n.js` und
   `public/locales/<code>.json` (Deutsch Standard, Englisch Fallback). Neue Texte immer als Schlüssel in
   beiden Dateien anlegen. Standardsprache per `HOMERADIO_LANGUAGE`, Nutzer wählt in den Einstellungen.
@@ -40,7 +42,10 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_MUSIC_DIR` | `/music` | Musikordner im Container |
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
+| `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
+| `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
+| `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
 
 ### Adresse (wie HomeTV)
 
@@ -56,7 +61,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
 `GET /api/config`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
-`POST /api/wishes`.
+`POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
 ## Feature-Plan
 
@@ -90,9 +95,46 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 - [ ] **Party-Playlist**: aus einer DJ-Session gespeicherte Playlist, später wieder abspielbar.
 - [x] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
       können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gast), DJ-Panel steuert.
-      Offen: QR-Code mit der Party-Adresse, eigene Ansicht ohne Navigation für einen Fernseher.
+- [x] **Wunschseite** `/wish` für Gäste per QR-Code (im DJ-Pult und auf `#/party`): ohne Navigation,
+      nutzt nur `/api/guest/*` (Status, Suche, Wunsch). Adresse aus der Adress-Logik (`HOMERADIO_BASE_URL`).
+- [x] **DJ-PIN** (`HOMERADIO_DJ_PIN`, optional): sperrt alles außer Wunschseite, Gast-API, Cover, QR, Health.
+      Nach PIN-Eingabe Cookie pro Gerät (`src/auth.js`).
 - [x] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
       Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
+
+### Übergänge: Überblenden und passende Titelwahl
+**Überblenden (Crossfade)**
+- [ ] Im Browser: zwei `<audio>`-Elemente im Wechsel; ab „Ende minus Überblendzeit“ startet der nächste
+      Titel, Lautstärke per Web-Audio-`GainNode` (1–12 s einstellbar, 0 = aus). Bei 0 lückenlos:
+      nächsten Titel vorladen und am `ended` ohne Netzwerkpause starten.
+- Einschränkung iPhone/iPad: Safari ignoriert `audio.volume`; Web Audio geht, kann aber im Hintergrund und
+  auf dem Sperrbildschirm aussetzen. Deshalb auf iOS standardmäßig nur lückenlos, Überblenden als Option
+  „experimentell“. Zuverlässiges Überblenden für HomePods kommt mit dem serverseitigen Stream (AirPlay,
+  ffmpeg mischt die Übergänge), siehe Weg 2.
+- Stille am Anfang/Ende (aus der Analyse unten) wird übersprungen, damit Überblenden nicht in Stille läuft.
+
+**Passende Übergänge in der Auto-Warteschlange**
+- [x] Analyse beim Scan, einmal pro Datei, Ergebnis in Tabelle `analysis` (track_id, Version), läuft im
+      Hintergrund mit niedriger Priorität und blockiert die Wiedergabe nie. ffmpeg kommt dafür ins Image.
+  - Stille am Rand: `silencedetect` → echter Start/Ende des Titels
+  - Umgesetzt (`src/analyzer.js`): ffmpeg dekodiert mono 11 kHz, gespeichert wird nur die Energie je
+    23-ms-Frame. Daraus: Stille am Rand (−50 dB), Lautheit (RMS, noch nicht EBU R128), Energie der ersten
+    und letzten 15 s, Tempo per Onset-Autokorrelation (Tags `TBPM` haben Vorrang).
+  - Abschaltbar mit `HOMERADIO_ANALYSIS=false`; ohne ffmpeg läuft alles wie vorher.
+  - Tonart: zuerst aus Tags (`TKEY`/`initialkey`, z. B. von Mixed In Key, Rekordbox), Erkennung im Server später
+- [x] Bewertung „passt der Übergang A → B“ (0–1) in `src/transitions.js`:
+  - Tempo: Abstand in %, halbes/doppeltes Tempo zählt als passend (±6 % ideal)
+  - Tonart: Camelot-Rad, gleiche Zahl oder ±1 bzw. Dur/Moll-Wechsel gilt als harmonisch
+  - Energie: Outro von A zu Intro von B, große Sprünge werden abgewertet
+- [x] Gewichtung gegen die Sima-Ähnlichkeit: Erst filtern Regeln wie bisher (Verlauf, Künstler-Abstand,
+      Genre-Filter), dann Rang = 0,6 × Ähnlichkeit + 0,4 × Übergang. Der Regler „Übergänge“ im DJ-Pult
+      (aus / normal / DJ-Mix) verschiebt das Gewicht bis 0,3/0,7. Fehlen Analysewerte, zählt nur die Ähnlichkeit.
+
+### Zonen
+- [ ] Mehrere **Zonen** (z. B. Wohnzimmer, Küche, Party), jede mit eigener Warteschlange, eigener
+      Auto-Queue-Einstellung und eigenem Ausgabegerät; später je Zone ein HomePod (AirPlay vom Server).
+      Architektur: `zone_id` in `queue_items` und `kv`, `PlayQueue` pro Zone, SSE pro Zone
+      (`/api/events?zone=`), Zonenwahl in der Oberfläche, Wunschseite pro Zone (`/wish?zone=`).
 
 ### HomeTV-artig
 - [ ] Echte Genre-„Sender“ mit festem Programm (alle hören dasselbe), Jingles/Ansagen dazwischen
@@ -111,6 +153,5 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 ## Offene Punkte
 - Image wird erst gebaut, wenn der Stand auf `main` liegt (CI-Workflow); bis dahin lokal `docker build`.
 - Dauer wird bei VBR-MP3 ohne Xing-Header nur geschätzt (Scan ohne Vollanalyse, bewusst schnell).
-- Keine Authentifizierung: Port nur im Heimnetz freigeben. Jeder im Netz kann das DJ-Pult öffnen;
-  ein DJ-PIN gehört zu „Mehrere Nutzer“.
+- Ohne `HOMERADIO_DJ_PIN` kann jeder im Netz das DJ-Pult öffnen. Port nur im Heimnetz freigeben.
 - Pause/Play wirkt nur auf dem Ausgabegerät; andere Geräte können weiterschalten und die Warteschlange ändern.

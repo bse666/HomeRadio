@@ -76,7 +76,7 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
   background: var(--surface); color: var(--text); cursor: pointer; font-weight: 600;
 }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-.btn:disabled { opacity: .6; cursor: default; }
+.btn:disabled, .btn.primary:disabled { background: var(--surface-2); color: var(--muted); border-color: var(--border); cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
 
 .grid {
@@ -215,3 +215,16 @@ body.party-mode .tabs { opacity: .9; }
 .party-wish input { width: 100%; margin: 6px 0; font-size: 1rem; }
 #wish-msg.ok { color: var(--text); font-weight: 600; }
 #wish-msg.warn { margin: 8px 0; }
+
+/* ----- QR code, guest page, login ----- */
+.qr { margin: 16px 0; text-align: center; }
+.qr img { background: #fff; padding: 10px; border-radius: 12px; width: 220px; height: 220px; }
+.qr figcaption { margin-top: 8px; color: var(--text); }
+.party-layout { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 900px) { .party-layout { grid-template-columns: minmax(0, 1fr) 280px; } }
+body.guest { padding-bottom: 24px; }
+body.guest main { max-width: 640px; }
+.login { max-width: 360px; margin: 0 auto; display: grid; gap: 12px; }
+.login input { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.1rem; text-align: center; }
+
+.small { font-size: .85rem; }

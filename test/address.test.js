@@ -8,6 +8,8 @@ import { tmpDir } from './helpers.js';
 
 test('default port 8420 and HOMERADIO_ variables', () => {
   assert.equal(loadConfig({}).port, 8420);
+  assert.equal(loadConfig({}).folderGenre, true);
+  assert.equal(loadConfig({ HOMERADIO_FOLDER_GENRE: 'false' }).folderGenre, false);
   const c = loadConfig({ HOMERADIO_PORT: '9000', HOMERADIO_BASE_URL: 'http://nas:9000', HOMERADIO_DATA_DIR: '/x' });
   assert.equal(c.port, 9000);
   assert.equal(c.baseUrl, 'http://nas:9000');
