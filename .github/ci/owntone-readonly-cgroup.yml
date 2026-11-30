@@ -1,0 +1,5 @@
+# CI only: an empty, read-only /sys/fs/cgroup like on TrueNAS, where OpenRC inside the image failed to start
+services:
+  owntone:
+    volumes:
+      - /tmp/readonly-cgroup:/sys/fs/cgroup:ro

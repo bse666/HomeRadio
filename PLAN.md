@@ -175,8 +175,10 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       gewählten Lautsprecher. Steuerung komplett in HomeRadio (Tab „Lautsprecher“, nur sichtbar mit
       `HOMERADIO_OWNTONE_URL`): starten/beenden, Lautsprecher an/aus, Lautstärke je Gerät, PIN-Kopplung,
       eigenes Überblenden. Läuft die Zone, sind alle Browser Fernbedienungen (Snapshot `airplay`).
-      Nicht auf echter TrueNAS-Hardware getestet: OwnTone-Konfiguration (Compose `configs`), Avahi im
-      Container neben dem Avahi des Hosts. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
+      Das OwnTone-Image startet sonst per OpenRC, das auf TrueNAS am read-only `/sys/fs/cgroup`
+      scheitert (v0.6.0); seit v0.6.1 startet der Compose-Entrypoint dbus, Avahi und `owntone -f` selbst
+      (CI prüft das mit read-only cgroup). Noch offen: Avahi im Container neben dem Avahi des Hosts,
+      echte HomePods. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
 - [ ] Später: Sonos/Chromecast/DLNA, Sleep-Timer, Wecker
 
 ## Offene Punkte

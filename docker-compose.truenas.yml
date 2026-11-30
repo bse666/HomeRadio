@@ -13,7 +13,7 @@ services:
   homeradio:
     # Feste Version: für ein Update hier die neue Nummer eintragen (Releases auf GitHub).
     # "latest" folgt immer dem neuesten Stand von main.
-    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.0}
+    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.1}
     container_name: homeradio
     pull_policy: always
     restart: unless-stopped
@@ -60,11 +60,23 @@ services:
     container_name: homeradio-owntone
     network_mode: host
     restart: unless-stopped
-    environment:
-      UID: ${PUID:-568}
-      GID: ${PGID:-568}
-    # das Image legt den Datenbank-Ordner nicht an: dem OwnTone-Benutzer übergeben, dann normal starten
-    entrypoint: ["/bin/sh", "-c", "chown -R ${PUID:-568}:${PGID:-568} /var/cache/owntone && exec /sbin/init"]
+    # ohne OpenRC starten: dessen cgroup-Verwaltung scheitert auf read-only /sys/fs/cgroup (TrueNAS).
+    # D-Bus und Avahi (für AirPlay/mDNS) selbst starten, dann OwnTone im Vordergrund.
+    init: true
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        addgroup -g ${PGID:-568} owntone 2>/dev/null || true
+        adduser -D -H -u ${PUID:-568} -G owntone -h /dev/null -s /sbin/nologin owntone 2>/dev/null || true
+        mkdir -p /var/cache/owntone /run/dbus /run/avahi-daemon
+        chown -R owntone:owntone /var/cache/owntone
+        rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
+        dbus-uuidgen --ensure
+        dbus-daemon --system
+        avahi-daemon -D
+        exec owntone -f
     configs:
       - source: owntone-conf
         target: /etc/owntone/owntone.conf
