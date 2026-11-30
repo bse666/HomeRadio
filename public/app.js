@@ -569,7 +569,7 @@ const views = {
   },
 
   async settings() {
-    const [a, stats] = await Promise.all([api('/address'), api('/stats')]);
+    const [a, stats, v] = await Promise.all([api('/address'), api('/stats'), api('/version')]);
     const link = `<a class="link" href="/playlist.m3u">${esc(a.baseUrl)}/playlist.m3u</a>`;
     return {
       html: `
@@ -593,7 +593,9 @@ const views = {
         <p class="muted">${t('settings.playlistHint', { link: raw(link) })}</p>
         <h2>${t('settings.library')}</h2>
         <p class="muted">${t('settings.lastScan', { tracks: stats.tracks, when: stats.scan.lastRun ? new Date(stats.scan.lastRun).toLocaleString(lang) : tText('settings.never') })}</p>
-        <button class="btn" data-action="scan">${t('library.rescan')}</button>`,
+        <button class="btn" data-action="scan">${t('library.rescan')}</button>
+        <h2>${t('settings.about')}</h2>
+        <p class="muted">${t('settings.version', { version: v.version })}</p>`,
       after() {
         $$('[data-lang]', view).forEach((b) => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
         $$('[data-fade]', view).forEach((b) => b.addEventListener('click', () => {

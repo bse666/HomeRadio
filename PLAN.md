@@ -29,7 +29,13 @@ self-hosted auf dem Heimserver, mobil als PWA.
   beiden Dateien anlegen. Standardsprache per `HOMERADIO_LANGUAGE`, Nutzer wählt in den Einstellungen.
   Der Scanner speichert `Unknown Artist`/`Unknown Genre`, die Oberfläche übersetzt diese Werte.
 - **Docker:** `node:22-alpine`, läuft als beliebige UID (TrueNAS: 568), Port **8420** (HomeTV: 8410).
-  Image `ghcr.io/bse666/homeradio`, gebaut von `.github/workflows/ci.yml` bei Push auf `main`.
+  Image `ghcr.io/bse666/homeradio`, gebaut von `.github/workflows/ci.yml`: Push auf `main` → `latest`
+  (Version `main-<commit>`), Git-Tag `v0.5.0` → `v0.5.0`, `0.5.0`, `0.5` und `latest`. Die Version wird
+  als Build-Argument `HOMERADIO_VERSION` eingebaut (`src/version.js`, sonst `package.json`) und steht in
+  den Einstellungen, unter `GET /api/version` und im Startlog. Die Compose-Datei nutzt einen festen Tag
+  (`HOMERADIO_TAG`, Standard die aktuelle Version). Release: `package.json` und Compose-Standard anheben,
+  mergen, dann Tag `vX.Y.Z` auf `main` setzen. TrueNAS zeigt bei YAML-Apps keine eigene Version an,
+  nur den Image-Tag.
   Einzige Compose-Datei: `docker-compose.truenas.yml` (läuft auch mit `docker compose`).
 
 ### Umgebungsvariablen
@@ -59,7 +65,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `GET /api/stats`, `/api/genres`, `/api/artists?genre=`, `/api/albums?genre=&artist=`, `/api/albums/:id`,
 `/api/albums/:id/cover`, `/api/tracks?genre=&artist=&shuffle=1&limit=`, `/api/search?q=`,
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
-`GET /api/config`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
+`GET /api/config`, `GET /api/version`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 

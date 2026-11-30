@@ -129,5 +129,7 @@
   "auto.transitions.mix": "DJ mix: transitions count most",
   "auto.analysis": "Analysis: {done} of {total} tracks",
   "auto.analysisRunning": "running",
-  "auto.analysisOff": "Analysis off: ffmpeg not found or HOMERADIO_ANALYSIS=false."
+  "auto.analysisOff": "Analysis off: ffmpeg not found or HOMERADIO_ANALYSIS=false.",
+  "settings.about": "About HomeRadio",
+  "settings.version": "Version {version}"
 }

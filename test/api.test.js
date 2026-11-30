@@ -128,6 +128,7 @@ test('queue API, event stream and party wishes', async () => {
   const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.deepEqual((await get('/api/config')).body, { language: 'de', pin: false, dj: true });
+  assert.match((await get('/api/version')).body.version, /^\d+\.\d+\.\d+/);
 
   await put('/api/queue/auto', { mode: 'off' });
   const tracks = (await get('/api/tracks')).body;

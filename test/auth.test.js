@@ -34,7 +34,7 @@ const req = (p, { method = 'GET', body, cookie } = {}) => fetch(base + p, {
 });
 
 test('with a DJ PIN only the guest page and its API are open', async () => {
-  for (const p of ['/', '/wish', '/app.js', '/api/health', '/api/guest/state', '/api/guest/search?q=tu', '/api/party/qr.svg']) {
+  for (const p of ['/', '/wish', '/app.js', '/api/health', '/api/version', '/api/guest/state', '/api/guest/search?q=tu', '/api/party/qr.svg']) {
     assert.equal((await req(p)).status, 200, p);
   }
   assert.deepEqual(await (await req('/api/config')).json(), { language: 'de', pin: true, dj: false });

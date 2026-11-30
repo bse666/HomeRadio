@@ -36,6 +36,7 @@ jobs:
           push: false
           load: true
           tags: homeradio:ci
+          build-args: HOMERADIO_VERSION=0.0.0-ci
       - name: Container starts and is healthy
         run: |
           docker run -d --name hr -p 8420:8420 homeradio:ci
@@ -44,6 +45,7 @@ jobs:
             sleep 1
           done
           curl -fs http://localhost:8420/api/health
+          curl -fs http://localhost:8420/api/version | grep -q '"0.0.0-ci"'
           docker exec hr ffmpeg -version | head -1
           docker logs hr
 
@@ -64,13 +66,21 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # main -> latest; tag v0.5.0 -> v0.5.0, 0.5.0, 0.5 and latest
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern=v{{version}}
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=sha
+      - id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="main-${GITHUB_SHA::7}"; fi
+          echo "value=$v" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: HOMERADIO_VERSION=${{ steps.version.outputs.value }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

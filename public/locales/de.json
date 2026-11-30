@@ -129,5 +129,7 @@
   "auto.transitions.mix": "DJ-Mix: Übergänge zählen am meisten",
   "auto.analysis": "Analyse: {done} von {total} Titeln",
   "auto.analysisRunning": "läuft",
-  "auto.analysisOff": "Analyse aus: ffmpeg nicht gefunden oder HOMERADIO_ANALYSIS=false."
+  "auto.analysisOff": "Analyse aus: ffmpeg nicht gefunden oder HOMERADIO_ANALYSIS=false.",
+  "settings.about": "Über HomeRadio",
+  "settings.version": "Version {version}"
 }
