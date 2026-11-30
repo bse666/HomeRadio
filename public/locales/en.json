@@ -180,5 +180,7 @@
   "out.pair": "Pair",
   "out.more": "Pairing and settings",
   "login.guest": "Party guest? Request a song here without a PIN.",
-  "login.toWish": "To the wish list"
+  "login.toWish": "To the wish list",
+  "auto.genreFilter": "Search genres …",
+  "auto.genreNone": "No matching genre."
 }

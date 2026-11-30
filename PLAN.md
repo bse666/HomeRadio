@@ -83,6 +83,8 @@ und später für AirPlay/OwnTone und Podcast-Links.
       ä/ae, ö/oe, ü/ue, ß/ss egal. Gewichtung Titel 1, Künstler 0,9, Album 0,8. Index im Speicher über alle
       Wörter (jedes Wort einmal je Suchwort bewertet), prüft alle 5 s, ob sich die Bibliothek geändert hat.
       Die Radio-Suche fragt weiter radio-browser.info.
+      Seit v0.7.2 liegen die Matching-Funktionen in `public/fuzzy.js` (Server und Browser); das DJ-Pult
+      hat damit ein Suchfeld über den Genre-Chips (ab 9 Genres), gewählte Genres bleiben sichtbar.
 - [x] Stopp-Taste (Sven): beendet die Wiedergabe und springt an den Titelanfang, bei Internetradio wird die
       Verbindung geschlossen; Abspielen startet neu. Auch als Media-Session-Aktion „stop“.
 - [x] Genre-Sender und „Alles zufällig“ als Endlos-Wiedergabe über die Auto-Warteschlange

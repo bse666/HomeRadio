@@ -3,6 +3,7 @@
 // server-sent events. The device that pressed play is the "output" and plays the audio.
 import { initI18n, t, tText, raw, lang, LANGUAGES, setLanguage, applyI18n } from './i18n.js';
 import { createLiveConnection } from './live.js';
+import { matchScore } from './fuzzy.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1102,9 +1103,13 @@ function djHtml(s, genres, address, analysis) {
           ${num('auto.tracksToAdd', 'tracksToAdd', 1, 20)}
           ${num('auto.historyHours', 'historyHours', 0, 720)}
           ${num('auto.artistGap', 'artistGap', 0, 50)}
-          <fieldset><legend>${t('auto.genres')}</legend><div class="chips">
-            ${genres.map((g) => `<label class="chip check"><input type="checkbox" name="genres" value="${esc(g.name)}"${a.genres.some((x) => x.toLowerCase() === g.name.toLowerCase()) ? ' checked' : ''}> ${esc(genreName(g.name))}</label>`).join('')}
-          </div></fieldset>
+          <fieldset><legend>${t('auto.genres')}</legend>
+            ${genres.length > 8 ? `<input type="search" id="genre-filter" class="filter" placeholder="${esc(tText('auto.genreFilter'))}" aria-label="${esc(tText('auto.genreFilter'))}" autocomplete="off">` : ''}
+            <div class="chips" id="genre-chips">
+            ${genres.map((g) => `<label class="chip check" data-genre="${esc(genreName(g.name))} ${esc(g.name)}"><input type="checkbox" name="genres" value="${esc(g.name)}"${a.genres.some((x) => x.toLowerCase() === g.name.toLowerCase()) ? ' checked' : ''}> ${esc(genreName(g.name))}</label>`).join('')}
+            </div>
+            <p class="muted small" id="genre-none" hidden>${t('auto.genreNone')}</p>
+          </fieldset>
           <label class="check"><input type="checkbox" name="singleAlbum"${a.singleAlbum ? ' checked' : ''}> ${t('auto.singleAlbum')}</label>
           <div class="actions"><button class="btn primary" type="submit">${t('auto.save')}</button><span class="muted" id="auto-msg" role="status"></span></div>
         </form>
@@ -1136,8 +1141,28 @@ function bindDjQueue() {
   $$('[data-append]', box).forEach((el) => el.addEventListener('click', () => queue.add([Number(el.dataset.append)])));
 }
 
+/** Narrows the genre chips with the typo-tolerant search; chosen genres always stay visible. */
+function bindGenreFilter() {
+  const input = $('#genre-filter');
+  if (!input) return;
+  const box = $('#genre-chips');
+  const original = $$('[data-genre]', box);
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    const scored = original.map((el) => ({ el, score: q ? matchScore(q, el.dataset.genre) : 1, on: $('input', el).checked }));
+    for (const c of scored) c.el.hidden = !c.score && !c.on;
+    // best matches first while filtering, the usual order otherwise
+    const order = q ? [...scored].sort((x, y) => y.score - x.score) : scored;
+    for (const c of order) box.append(c.el);
+    $('#genre-none').hidden = scored.some((c) => c.score);
+  });
+  // Enter in the filter must not save the form
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+}
+
 function bindDj() {
   bindDjQueue();
+  bindGenreFilter();
   $('#auto-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);

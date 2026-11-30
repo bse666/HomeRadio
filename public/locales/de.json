@@ -180,5 +180,7 @@
   "out.pair": "Koppeln",
   "out.more": "Kopplung und Einstellungen",
   "login.guest": "Party-Gast? Wünsch dir hier ohne PIN einen Titel.",
-  "login.toWish": "Zur Wunschliste"
+  "login.toWish": "Zur Wunschliste",
+  "auto.genreFilter": "Genres durchsuchen …",
+  "auto.genreNone": "Kein passendes Genre."
 }
