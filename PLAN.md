@@ -22,6 +22,8 @@ self-hosted auf dem Heimserver, mobil als PWA.
   Alle Seiten folgen der Server-Warteschlange per SSE. Das Gerät, auf dem zuletzt „Abspielen“ gedrückt
   wurde, ist die Ausgabe (localStorage `homeradio.output`); andere Geräte sind Fernbedienung/DJ-Pult.
   `next` schickt die Item-ID mit, damit zwei Geräte nicht doppelt weiterschalten.
+  Unsichtbare Tabs schließen ihren Event-Stream (`public/live.js`), sonst blockieren mehrere Tabs die
+  ~6 Verbindungen pro Host und die Musik bricht ab; ein verstecktes Ausgabe-Tab fragt alle 15 s nach.
 - **Sprachen:** Code, Kommentare, Logs und Tests auf Englisch. Oberfläche über `public/i18n.js` und
   `public/locales/<code>.json` (Deutsch Standard, Englisch Fallback). Neue Texte immer als Schlüssel in
   beiden Dateien anlegen. Standardsprache per `HOMERADIO_LANGUAGE`, Nutzer wählt in den Einstellungen.
@@ -98,6 +100,12 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       Nach PIN-Eingabe Cookie pro Gerät (`src/auth.js`).
 - [x] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
       Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
+
+### Zonen
+- [ ] Mehrere **Zonen** (z. B. Wohnzimmer, Küche, Party), jede mit eigener Warteschlange, eigener
+      Auto-Queue-Einstellung und eigenem Ausgabegerät; später je Zone ein HomePod (AirPlay vom Server).
+      Architektur: `zone_id` in `queue_items` und `kv`, `PlayQueue` pro Zone, SSE pro Zone
+      (`/api/events?zone=`), Zonenwahl in der Oberfläche, Wunschseite pro Zone (`/wish?zone=`).
 
 ### HomeTV-artig
 - [ ] Echte Genre-„Sender“ mit festem Programm (alle hören dasselbe), Jingles/Ansagen dazwischen

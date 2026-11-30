@@ -2,6 +2,7 @@
 // The play queue lives on the server (see src/queue.js); every open page follows it through
 // server-sent events. The device that pressed play is the "output" and plays the audio.
 import { initI18n, t, tText, raw, lang, LANGUAGES, setLanguage, applyI18n } from './i18n.js';
+import { createLiveConnection } from './live.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -73,10 +74,13 @@ function setState(s) {
 }
 
 function connectEvents() {
-  const es = new EventSource('/api/events');
-  es.addEventListener('queue', (e) => setState(JSON.parse(e.data)));
-  // EventSource reconnects by itself; after a server restart versions start at 0 again
-  es.addEventListener('open', () => { if (queue.state) queue.state.version = -1; });
+  createLiveConnection({
+    onState: setState,
+    // after a reconnect (or a server restart, where versions start at 0 again) accept the next state
+    onOpen: () => { if (queue.state) queue.state.version = -1; },
+    // a hidden tab only needs updates if it is the one playing
+    shouldPoll: () => player.isOutput && !audio.paused,
+  });
 }
 
 // ---------- player ----------
