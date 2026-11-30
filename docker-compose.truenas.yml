@@ -1,0 +1,34 @@
+# HomeRadio – Docker-Compose-Vorlage für TrueNAS SCALE
+#
+# Verwendung: TrueNAS → Apps → Discover Apps → ⋮ → "Install via YAML"
+# und diesen Inhalt einfügen. Läuft genauso mit `docker compose up -d`.
+#
+# Bewusst ohne feste Host-Pfade: App-Daten liegen in einem benannten
+# Docker-Volume, es müssen keine Datasets/Verzeichnisse angelegt werden.
+# Die Musikbibliothek ist optional (MUSIC_DIR), Standard ist ein leeres Volume.
+
+services:
+  homeradio:
+    image: ${HOMERADIO_IMAGE:-ghcr.io/bse666/homeradio:latest}
+    container_name: homeradio
+    restart: unless-stopped
+    # TrueNAS-Apps laufen standardmäßig als Benutzer "apps" (568:568)
+    user: "${PUID:-568}:${PGID:-568}"
+    ports:
+      - "${HOMERADIO_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      # Einstellungen, Favoriten, Podcast-Abos, Cache
+      - homeradio-data:/data
+      # Optional: lokale Musik, nur lesend. Ohne MUSIC_DIR bleibt sie leer.
+      - ${MUSIC_DIR:-homeradio-music}:/music:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  homeradio-data:
+  homeradio-music:
