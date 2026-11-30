@@ -52,7 +52,7 @@ jobs:
       - name: OwnTone starts with the compose config and HomeRadio reaches it
         run: |
           # as on TrueNAS: the owntone service from the compose file, with its named volumes and a read-only cgroup fs
-          mkdir -p /tmp/readonly-cgroup
+          mkdir -p /tmp/readonly-cgroup /tmp/no-host-dbus
           docker compose -f docker-compose.truenas.yml -f .github/ci/owntone-readonly-cgroup.yml up -d owntone
           for i in $(seq 1 60); do
             curl -fs http://127.0.0.1:3689/api/outputs && break
@@ -79,6 +79,18 @@ jobs:
           for i in $(seq 1 30); do curl -fs http://localhost:8421/api/health && break; sleep 1; done
           curl -fs http://localhost:8421/api/airplay | tee airplay.json
           jq -e '.available == true and .error == null' airplay.json
+          # like TrueNAS: avahi runs on the host and uid 568 is known there; OwnTone must use it, not its own
+          docker compose -f docker-compose.truenas.yml down
+          mkdir -p /tmp/host-dbus
+          docker run -d --name host-avahi --network host -v /tmp/host-dbus:/run/dbus --entrypoint sh \
+            docker.io/owntone/owntone:latest -c 'adduser -D -H -u 568 apps; dbus-daemon --system; exec avahi-daemon --no-chroot'
+          for i in $(seq 1 20); do [ -S /tmp/host-dbus/system_bus_socket ] && break; sleep 1; done
+          sleep 2
+          docker compose -f docker-compose.truenas.yml -f .github/ci/owntone-readonly-cgroup.yml -f .github/ci/owntone-host-avahi.yml up -d owntone
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:3689/api/config >/dev/null && break; sleep 2; done
+          docker logs homeradio-owntone 2>&1 | grep -F "using the host's avahi"
+          ! docker exec homeradio-owntone pgrep avahi-daemon
+          docker logs homeradio-owntone 2>&1 | grep -F 'Avahi state change: Client running'
       - name: OwnTone logs
         if: always()
         run: docker logs homeradio-owntone 2>&1 | tail -60 || true

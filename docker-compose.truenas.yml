@@ -13,7 +13,7 @@ services:
   homeradio:
     # Feste Version: für ein Update hier die neue Nummer eintragen (Releases auf GitHub).
     # "latest" folgt immer dem neuesten Stand von main.
-    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.2}
+    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.3}
     container_name: homeradio
     pull_policy: always
     restart: unless-stopped
@@ -83,6 +83,8 @@ services:
         target: /homeradio-owntone.sh
     volumes:
       - owntone-cache:/var/cache/owntone
+      # D-Bus des Hosts, nur lesend: läuft dort Avahi (z. B. TrueNAS), nutzt OwnTone dieses statt eines eigenen
+      - /run/dbus:/run/host-dbus:ro
       - owntone-media:/srv/media
 
 configs:
@@ -121,21 +123,48 @@ configs:
         fail "port 3689 is already in use on the host (another OwnTone or DAAP server?)"
       fi
       if netstat -lun 2>/dev/null | grep -q '[:.]5353 '; then
-        log "note: another mDNS responder already listens on port 5353 (host avahi?); sharing the port"
+        log "note: another mDNS responder (host avahi?) listens on port 5353"
       fi
 
-      rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
-      dbus-uuidgen --ensure || fail "dbus-uuidgen failed"
-      log "starting dbus"
-      dbus-daemon --system || fail "dbus-daemon did not start"
-      log "starting avahi (mDNS, needed to find AirPlay speakers)"
-      avahi-daemon -D || fail "avahi-daemon did not start; see the lines above"
-      i=0
-      until avahi-daemon -c; do
-        i=$$((i + 1))
-        [ "$$i" -lt 20 ] || fail "avahi-daemon is not running after 10 s"
-        sleep 0.5
-      done
+      # mDNS (AirPlay speakers): prefer the host's avahi through its D-Bus socket, else run our own
+      host_bus=/run/host-dbus/system_bus_socket
+      avahi_on() {
+        DBUS_SYSTEM_BUS_ADDRESS="unix:path=$$1" dbus-send --system --print-reply --reply-timeout=2000 \
+          --dest=org.freedesktop.Avahi / org.freedesktop.Avahi.Server.GetVersionString 2>&1
+      }
+      # asked as the owntone user: the host's D-Bus decides by uid who may connect
+      avahi_on_as_owntone() {
+        su -s /bin/sh owntone -c "DBUS_SYSTEM_BUS_ADDRESS='unix:path=$$1' dbus-send --system --print-reply --reply-timeout=2000 \
+          --dest=org.freedesktop.Avahi / org.freedesktop.Avahi.Server.GetVersionString" 2>&1
+      }
+      if [ -S "$$host_bus" ] && v=$$(avahi_on_as_owntone "$$host_bus"); then
+        log "using the host's avahi via $$host_bus ($$(echo "$$v" | grep -o '"[^"]*"' | tr -d '"'))"
+        export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$$host_bus"
+      else
+        if [ -S "$$host_bus" ]; then
+          log "host D-Bus is mounted, but its avahi does not answer uid $$PUID: $$(echo "$$v" | tail -n 1 | cut -c1-160)"
+        else
+          log "no host D-Bus at $$host_bus"
+        fi
+        log "starting our own dbus and avahi"
+        rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
+        dbus-uuidgen --ensure || fail "dbus-uuidgen failed"
+        dbus-daemon --system || fail "dbus-daemon did not start"
+        # as a foreground job avahi writes its messages to this log (with -D they went to syslog)
+        avahi-daemon --no-chroot --no-rlimits &
+        avahi_pid=$$!
+        i=0
+        until avahi_on /run/dbus/system_bus_socket >/dev/null; do
+          if ! kill -0 "$$avahi_pid" 2>/dev/null; then
+            wait "$$avahi_pid"
+            fail "avahi-daemon stopped (exit code $$?), see its messages above"
+          fi
+          i=$$((i + 1))
+          [ "$$i" -lt 40 ] || fail "avahi-daemon did not answer on D-Bus within 20 s"
+          sleep 0.5
+        done
+        log "avahi is running"
+      fi
 
       log "starting owntone"
       if [ "$$OWNTONE_DIAG" = 1 ]; then
@@ -143,7 +172,7 @@ configs:
         fail "owntone stopped with exit code $$?"
       fi
       exec owntone -f
-  # minimale OwnTone-Einstellungen; HomeRadio liefert die Musik als Strom, OwnTone braucht keine Bibliothek
+
   owntone-conf:
     content: |
       general {

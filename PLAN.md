@@ -183,7 +183,11 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       Config, Schreibrechte, Port 3689 und Avahi und nennt beim Abbruch den Grund;
       `OWNTONE_DIAG=1` lässt den Container nach einem Fehler weiterlaufen. Healthcheck über die
       OwnTone-API (der des Images fragt OpenRC). MPD und Websocket von OwnTone sind aus. Der Tab
-      „Lautsprecher“ zeigt OwnTone-Version und Adresse bzw. die genaue Fehlermeldung. Noch offen: Avahi im Container neben dem Avahi des Hosts,
+      „Lautsprecher“ zeigt OwnTone-Version und Adresse bzw. die genaue Fehlermeldung.
+      Seit v0.6.3: Läuft auf dem Host Avahi (TrueNAS), nutzt OwnTone es über dessen D-Bus
+      (`/run/dbus:/run/host-dbus:ro`, geprüft als uid `PUID`); sonst startet der Container ein eigenes
+      Avahi im Vordergrund (Meldungen im Log, ohne chroot/rlimits). Auf TrueNAS war das eigene
+      Avahi neben dem des Hosts ohne sichtbaren Grund gescheitert. Noch offen: Avahi im Container neben dem Avahi des Hosts,
       echte HomePods. Offen: mehrere Zonen (mehrere OwnTone-Instanzen).
 - [ ] Später: Sonos/Chromecast/DLNA, Sleep-Timer, Wecker
 
