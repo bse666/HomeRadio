@@ -77,7 +77,6 @@ configs:
       general {
         uid = "owntone"
         db_path = "/var/cache/owntone/database.db"
-        cache_path = "/var/cache/owntone/cache.db"
         logfile = "/dev/stderr"
         trusted_networks = { "lan", "localhost" }
         ipv6 = no
