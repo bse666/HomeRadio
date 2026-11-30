@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const TRACK_COLS = `t.id, t.title, t.artist, t.album_id AS albumId, a.title AS album, a.artist AS albumArtist,
-  t.genre, t.year, t.track_no AS trackNo, t.disc_no AS discNo, t.duration, (a.cover IS NOT NULL) AS hasCover`;
+import { TRACK_COLS } from './queue.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
 
@@ -20,25 +19,26 @@ function likeArg(q) {
   return `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 }
 
-/** Liefert eine Funktion (req, res, url) => boolean, die /api/* beantwortet. */
+/** Returns a handler (req, res, url) => boolean that answers /api/* and /playlist.m3u. */
 function readJson(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) { reject(Object.assign(new Error('Zu groß'), { status: 413 })); req.destroy(); } else chunks.push(c);
+      if (size > limit) { reject(Object.assign(new Error('Payload too large'), { status: 413 })); req.destroy(); } else chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(Object.assign(new Error('Ungültiges JSON'), { status: 400 })); }
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(Object.assign(new Error('Invalid JSON'), { status: 400 })); }
     });
     req.on('error', reject);
   });
 }
 
+const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
-export function createApi({ db, scanner, coverDir, addresses }) {
+export function createApi({ db, scanner, coverDir, addresses, queue, language = 'de' }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -47,13 +47,66 @@ export function createApi({ db, scanner, coverDir, addresses }) {
   const routes = [
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
 
+    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language })],
+
+    // ----- shared queue -----
+    ['GET', /^\/api\/queue$/, (req, res) => json(res, 200, queue.snapshot())],
+    ['GET', /^\/api\/events$/, (req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      const send = () => res.write(`event: queue\ndata: ${JSON.stringify(queue.snapshot())}\n\n`);
+      send();
+      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      queue.on('change', send);
+      req.on('close', () => { clearInterval(ping); queue.off('change', send); });
+    }],
+    ['POST', /^\/api\/queue\/play$/, async (req, res) => {
+      const b = await readJson(req);
+      queue.playNow(ids(b.trackIds), Number(b.start) || 0);
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/queue\/add$/, async (req, res) => {
+      const b = await readJson(req);
+      queue.add(ids(b.trackIds), { where: b.where === 'next' ? 'next' : 'end' });
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/queue\/next$/, async (req, res) => {
+      const b = await readJson(req);
+      queue.next(b.from ?? null);
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/queue\/prev$/, async (req, res) => {
+      const b = await readJson(req);
+      queue.prev(b.from ?? null);
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/queue\/clear$/, (req, res) => { queue.clear(); json(res, 200, queue.snapshot()); }],
+    ['POST', /^\/api\/queue\/(\d+)\/move$/, async (req, res, url, [, id]) => {
+      const b = await readJson(req);
+      queue.move(Number(id), Number(b.index));
+      json(res, 200, queue.snapshot());
+    }],
+    ['POST', /^\/api\/queue\/(\d+)\/play$/, (req, res, url, [, id]) => { queue.jump(Number(id)); json(res, 200, queue.snapshot()); }],
+    ['POST', /^\/api\/queue\/(\d+)\/approve$/, (req, res, url, [, id]) => { queue.approve(Number(id)); json(res, 200, queue.snapshot()); }],
+    ['POST', /^\/api\/queue\/(\d+)\/reject$/, (req, res, url, [, id]) => { queue.reject(Number(id)); json(res, 200, queue.snapshot()); }],
+    ['DELETE', /^\/api\/queue\/(\d+)$/, (req, res, url, [, id]) => { queue.remove(Number(id)); json(res, 200, queue.snapshot()); }],
+    ['PUT', /^\/api\/queue\/auto$/, async (req, res) => json(res, 200, queue.setAuto(await readJson(req)))],
+    ['PUT', /^\/api\/party$/, async (req, res) => json(res, 200, queue.setParty(await readJson(req)))],
+    ['POST', /^\/api\/wishes$/, async (req, res) => {
+      const b = await readJson(req);
+      const id = queue.wish(Number(b.trackId), b.guest);
+      json(res, 201, { id, pending: queue.party.approval });
+    }],
+
     ['GET', /^\/api\/address$/, (req, res) => json(res, 200, addressInfo(req))],
     ['PUT', /^\/api\/address$/, async (req, res) => {
       const body = await readJson(req);
       try {
         addresses.save(body.baseUrl ?? '');
       } catch {
-        return json(res, 400, { error: 'Ungültige Adresse, z. B. http://192.168.1.10:8420' });
+        return json(res, 400, { error: 'Invalid address, e.g. http://192.168.1.10:8420' });
       }
       json(res, 200, addressInfo(req));
     }],
@@ -115,7 +168,7 @@ export function createApi({ db, scanner, coverDir, addresses }) {
     ['GET', /^\/api\/albums\/(\d+)$/, (req, res, url, [, id]) => {
       const album = db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN tracks t ON t.album_id = a.id
         WHERE a.id = ? GROUP BY a.id`).get(id);
-      if (!album) return json(res, 404, { error: 'Album nicht gefunden' });
+      if (!album) return json(res, 404, { error: 'Album not found' });
       const tracks = db.prepare(`SELECT ${TRACK_COLS} FROM tracks t JOIN albums a ON a.id = t.album_id
         WHERE a.id = ? ORDER BY t.disc_no, t.track_no, t.title ${NOCASE}`).all(id);
       json(res, 200, { ...toBool([album])[0], tracks: toBool(tracks) });
@@ -123,7 +176,7 @@ export function createApi({ db, scanner, coverDir, addresses }) {
 
     ['GET', /^\/api\/albums\/(\d+)\/cover$/, (req, res, url, [, id]) => {
       const row = db.prepare('SELECT cover FROM albums WHERE id = ?').get(id);
-      if (!row?.cover) return json(res, 404, { error: 'Kein Cover' });
+      if (!row?.cover) return json(res, 404, { error: 'No cover' });
       sendFile(req, res, path.join(coverDir, row.cover), {
         type: mimeFor(row.cover), cache: 'public, max-age=604800, immutable',
       });
@@ -155,7 +208,7 @@ export function createApi({ db, scanner, coverDir, addresses }) {
 
     ['GET', /^\/api\/tracks\/(\d+)\/stream$/, (req, res, url, [, id]) => {
       const row = db.prepare('SELECT path, mime FROM tracks WHERE id = ?').get(id);
-      if (!row) return json(res, 404, { error: 'Titel nicht gefunden' });
+      if (!row) return json(res, 404, { error: 'Track not found' });
       sendFile(req, res, row.path, { type: row.mime || 'application/octet-stream', cache: 'private, max-age=3600' });
     }],
   ];
@@ -174,7 +227,7 @@ export function createApi({ db, scanner, coverDir, addresses }) {
       if (req.method !== method && !(method === 'GET' && req.method === 'HEAD')) continue;
       const fail = (err) => {
         if (!err.status) console.error(err);
-        if (!res.headersSent) json(res, err.status || 500, { error: err.status ? err.message : 'Interner Fehler' });
+        if (!res.headersSent) json(res, err.status || 500, { error: err.status ? err.message : 'Internal error' });
       };
       try {
         Promise.resolve(handler(req, res, url, m)).catch(fail);
@@ -183,7 +236,7 @@ export function createApi({ db, scanner, coverDir, addresses }) {
       }
       return true;
     }
-    json(res, 404, { error: 'Nicht gefunden' });
+    json(res, 404, { error: 'Not found' });
     return true;
   };
 }
@@ -196,15 +249,15 @@ const MIME = {
 };
 export const mimeFor = (file) => MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
 
-/** Datei ausliefern, mit Range-Unterstützung (nötig für Spulen und iOS-Safari). */
+/** Sends a file with Range support (needed for seeking and iOS Safari). */
 export function sendFile(req, res, file, { type, cache = 'no-cache' } = {}) {
   let st;
   try {
     st = fs.statSync(file);
-    if (!st.isFile()) throw new Error('keine Datei');
+    if (!st.isFile()) throw new Error('not a file');
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end('Nicht gefunden');
+    return res.end('Not found');
   }
   const headers = {
     'Content-Type': type || mimeFor(file),

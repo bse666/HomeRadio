@@ -15,20 +15,20 @@ function setup() {
 }
 
 test('normalizeGenre', () => {
-  assert.equal(normalizeGenre(undefined), 'Unbekannt');
-  assert.equal(normalizeGenre(['  ']), 'Unbekannt');
+  assert.equal(normalizeGenre(undefined), 'Unknown Genre');
+  assert.equal(normalizeGenre(['  ']), 'Unknown Genre');
   assert.equal(normalizeGenre(['(17)Rock']), 'Rock');
   assert.equal(normalizeGenre(['jazz', 'Blues']), 'Jazz');
 });
 
-test('Scan liest Tags, gruppiert Alben und speichert Cover', async () => {
+test('scan reads tags, groups albums and stores covers', async () => {
   const { musicDir, coverDir, db, scanner } = setup();
-  writeMp3(path.join(musicDir, 'A/One/01.mp3'), { title: 'Erstes', artist: 'Band A', album: 'One', genre: 'Rock', track: 1, year: 2001 }, { cover: PNG_1PX });
-  writeMp3(path.join(musicDir, 'A/One/02.mp3'), { title: 'Zweites', artist: 'Band A', album: 'One', genre: 'Rock', track: 2 });
-  writeMp3(path.join(musicDir, 'B/Two/x.mp3'), { title: 'Drittes', artist: 'Band B', album: 'Two', genre: 'Jazz' });
+  writeMp3(path.join(musicDir, 'A/One/01.mp3'), { title: 'First', artist: 'Band A', album: 'One', genre: 'Rock', track: 1, year: 2001 }, { cover: PNG_1PX });
+  writeMp3(path.join(musicDir, 'A/One/02.mp3'), { title: 'Second', artist: 'Band A', album: 'One', genre: 'Rock', track: 2 });
+  writeMp3(path.join(musicDir, 'B/Two/x.mp3'), { title: 'Third', artist: 'Band B', album: 'Two', genre: 'Jazz' });
   fs.writeFileSync(path.join(musicDir, 'B/Two/folder.jpg'), 'jpegdata');
-  writeMp3(path.join(musicDir, 'Lose Datei/ohne-tags.mp3'));
-  fs.writeFileSync(path.join(musicDir, 'notiz.txt'), 'kein Audio');
+  writeMp3(path.join(musicDir, 'Loose File/untagged.mp3'));
+  fs.writeFileSync(path.join(musicDir, 'note.txt'), 'not audio');
 
   const s = await scanner.scan();
   assert.equal(s.added, 4);
@@ -36,17 +36,17 @@ test('Scan liest Tags, gruppiert Alben und speichert Cover', async () => {
 
   const albums = db.prepare('SELECT title, artist, year, cover FROM albums ORDER BY title').all();
   assert.deepEqual(albums.map((a) => [a.title, a.artist, a.year]), [
-    ['Lose Datei', 'Unbekannter Künstler', null], ['One', 'Band A', 2001], ['Two', 'Band B', null],
+    ['Loose File', 'Unknown Artist', null], ['One', 'Band A', 2001], ['Two', 'Band B', null],
   ]);
   assert.match(albums[1].cover, /\.png$/);
   assert.match(albums[2].cover, /\.jpg$/);
   assert.ok(fs.existsSync(path.join(coverDir, albums[1].cover)));
 
-  const untagged = db.prepare("SELECT title, genre FROM tracks WHERE path LIKE '%ohne-tags%'").get();
-  assert.deepEqual({ ...untagged }, { title: 'ohne-tags', genre: 'Unbekannt' });
+  const untagged = db.prepare("SELECT title, genre FROM tracks WHERE path LIKE '%untagged%'").get();
+  assert.deepEqual({ ...untagged }, { title: 'untagged', genre: 'Unknown Genre' });
 });
 
-test('Erneuter Scan ist inkrementell und entfernt gelöschte Dateien', async () => {
+test('rescan is incremental and removes deleted files', async () => {
   const { musicDir, db, scanner } = setup();
   const a = path.join(musicDir, 'a.mp3');
   const b = path.join(musicDir, 'b.mp3');
@@ -58,26 +58,38 @@ test('Erneuter Scan ist inkrementell und entfernt gelöschte Dateien', async () 
   assert.equal(s.added + s.updated + s.removed, 0);
 
   fs.rmSync(b);
-  writeMp3(a, { title: 'A neu', artist: 'X', album: 'Alb' });
+  writeMp3(a, { title: 'A new', artist: 'X', album: 'Alb' });
   fs.utimesSync(a, new Date(), new Date(Date.now() + 5000));
   s = await scanner.scan();
   assert.equal(s.updated, 1);
   assert.equal(s.removed, 1);
-  assert.equal(db.prepare('SELECT title FROM tracks').get().title, 'A neu');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, 1, 'leeres Album gelöscht');
+  assert.equal(db.prepare('SELECT title FROM tracks').get().title, 'A new');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM albums').get().n, 1, 'empty album removed');
 });
 
-test('Fehlender Musikordner ergibt leere Bibliothek', async () => {
+test('missing music folder gives an empty library', async () => {
   const { db, scanner } = setup();
   const s = await scanner.scan();
   assert.equal(s.scanned, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tracks').get().n, 0);
 });
 
-test('Albumkünstler, Genre und Titelnummer aus Tags', async () => {
+test('album artist, genre and track number from tags', async () => {
   const { musicDir, db, scanner } = setup();
   writeMp3(path.join(musicDir, 'c.mp3'), { title: 'T', artist: 'Gast', albumartist: 'Diverse', album: 'Sampler', genre: 'Pop', track: 7 });
   await scanner.scan();
   const row = db.prepare('SELECT t.artist, t.genre, t.track_no, a.artist AS aa FROM tracks t JOIN albums a ON a.id = t.album_id').get();
   assert.deepEqual({ ...row }, { artist: 'Gast', genre: 'Pop', track_no: 7, aa: 'Diverse' });
+});
+
+test('old German placeholders are migrated', () => {
+  const root = tmpDir();
+  const file = path.join(root, 'old.db');
+  let db = openDb(file);
+  db.exec(`INSERT INTO albums (id, key, title, artist) VALUES (1, 'unbekannter künstler' || char(0) || 'x', 'x', 'Unbekannter Künstler');
+    INSERT INTO tracks (path, mtime, size, title, artist, album_id, genre) VALUES ('/a.mp3', 0, 0, 'a', 'Unbekannter Künstler', 1, 'Unbekannt');`);
+  db.close();
+  db = openDb(file);
+  assert.deepEqual({ ...db.prepare('SELECT artist, genre FROM tracks').get() }, { artist: 'Unknown Artist', genre: 'Unknown Genre' });
+  assert.equal(db.prepare('SELECT key FROM albums').get().key, 'unknown artist\u001fx');
 });

@@ -25,6 +25,8 @@ services:
       # z. B. http://192.168.1.10:8420. Leer = automatisch oder auf der Webseite
       # unter "Einstellungen" eintragen.
       HOMERADIO_BASE_URL: ${HOMERADIO_BASE_URL:-}
+      # Standardsprache der Oberfläche: de oder en (jeder kann sie in den Einstellungen ändern)
+      HOMERADIO_LANGUAGE: ${HOMERADIO_LANGUAGE:-de}
       # Minuten zwischen automatischen Scans der Musik, 0 = nur beim Start
       HOMERADIO_SCAN_INTERVAL_MINUTES: ${HOMERADIO_SCAN_INTERVAL_MINUTES:-60}
     volumes:

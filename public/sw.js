@@ -1,6 +1,6 @@
-// Service Worker: App-Hülle offline verfügbar halten. API und Audio immer frisch vom Server.
-const CACHE = 'homeradio-v1';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.webmanifest', '/icons/icon.svg'];
+// Service worker: keeps the app shell available offline. API and audio always come from the server.
+const CACHE = 'homeradio-v2';
+const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/i18n.js', '/locales/de.json', '/locales/en.json', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -15,7 +15,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
-  // Netzwerk zuerst, damit Updates sofort ankommen; offline aus dem Cache
+  // Network first so updates arrive immediately; cache when offline
   e.respondWith(fetch(e.request).then((res) => {
     if (res.ok) {
       const copy = res.clone();
