@@ -51,14 +51,18 @@ jobs:
       # AirPlay: OwnTone has to start with the config from the compose file and answer HomeRadio
       - name: OwnTone starts with the compose config and HomeRadio reaches it
         run: |
-          # exactly as on TrueNAS: the owntone service from the compose file, with its named volumes
-          docker compose -f docker-compose.truenas.yml up -d owntone
+          # as on TrueNAS: the owntone service from the compose file, with its named volumes and a read-only cgroup fs
+          mkdir -p /tmp/readonly-cgroup
+          docker compose -f docker-compose.truenas.yml -f .github/ci/owntone-readonly-cgroup.yml up -d owntone
           for i in $(seq 1 60); do
             curl -fs http://127.0.0.1:3689/api/outputs && break
             sleep 2
           done
           docker exec homeradio-owntone sh -c 'id owntone; ls -la /var/cache/owntone /srv/media; cat /etc/owntone/owntone.conf' || true
           curl -fs http://127.0.0.1:3689/api/outputs
+          # mDNS is needed to find the speakers: dbus and avahi must run next to OwnTone
+          docker exec homeradio-owntone pgrep avahi-daemon
+          docker exec homeradio-owntone pgrep -x dbus-daemon
           docker run -d --name hr2 -p 8421:8420 --add-host host.docker.internal:host-gateway \
             -e HOMERADIO_OWNTONE_URL=http://host.docker.internal:3689 homeradio:ci
           for i in $(seq 1 30); do curl -fs http://localhost:8421/api/health && break; sleep 1; done
