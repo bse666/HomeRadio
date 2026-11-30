@@ -63,6 +63,8 @@ services:
     environment:
       UID: ${PUID:-568}
       GID: ${PGID:-568}
+    # das Image legt den Datenbank-Ordner nicht an: dem OwnTone-Benutzer übergeben, dann normal starten
+    entrypoint: ["/bin/sh", "-c", "chown -R ${PUID:-568}:${PGID:-568} /var/cache/owntone && exec /sbin/init"]
     configs:
       - source: owntone-conf
         target: /etc/owntone/owntone.conf
