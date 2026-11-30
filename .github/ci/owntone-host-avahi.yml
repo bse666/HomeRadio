@@ -1,0 +1,5 @@
+# CI only: a fake host D-Bus with avahi (like TrueNAS) instead of the runner's /run/dbus
+services:
+  owntone:
+    volumes:
+      - /tmp/host-dbus:/run/host-dbus:ro

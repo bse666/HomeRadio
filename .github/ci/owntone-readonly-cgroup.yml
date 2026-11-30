@@ -1,5 +1,7 @@
-# CI only: an empty, read-only /sys/fs/cgroup like on TrueNAS, where OpenRC inside the image failed to start
+# CI only: an empty, read-only /sys/fs/cgroup like on TrueNAS, where OpenRC inside the image failed to start;
+# no host D-Bus, so OwnTone has to start its own avahi (the runner's /run/dbus is left out)
 services:
   owntone:
     volumes:
       - /tmp/readonly-cgroup:/sys/fs/cgroup:ro
+      - /tmp/no-host-dbus:/run/host-dbus:ro
