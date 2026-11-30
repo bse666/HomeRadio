@@ -59,3 +59,11 @@ test('the index follows library changes', () => {
   clock += 6_000; // checked again after a few seconds: the library changed, the index is rebuilt
   assert.equal(search.search('yesturday').tracks.length, 1);
 });
+
+test('matchScore for plain lists such as the genre filter', async () => {
+  const { matchScore } = await import('../public/fuzzy.js');
+  assert.ok(matchScore('elektro', 'Electronic') > 0, 'one typo in a prefix');
+  assert.ok(matchScore('hip', 'Hip-Hop') > matchScore('hip', 'Trip Hop'));
+  assert.equal(matchScore('jazz', 'Rock'), 0);
+  assert.equal(matchScore('', 'Rock'), 1, 'an empty filter keeps everything');
+});

@@ -307,3 +307,8 @@ body.guest main { max-width: 640px; }
 .out-spk input[type=range] { width: 110px; accent-color: var(--accent); }
 .out-more { display: inline-block; margin-top: 8px; }
 .out .warn.small { padding: 8px 10px; margin: 8px 0 0; }
+
+/* filter field above a chip list (DJ panel genres) */
+.filter { width: 100%; box-sizing: border-box; margin: 4px 0 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; }
+.filter::placeholder { color: var(--muted); }
+.chips .chip[hidden] { display: none; }
