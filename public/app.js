@@ -79,21 +79,39 @@ function connectEvents() {
     // after a reconnect (or a server restart, where versions start at 0 again) accept the next state
     onOpen: () => { if (queue.state) queue.state.version = -1; },
     // a hidden tab only needs updates if it is the one playing
-    shouldPoll: () => player.isOutput && !audio.paused,
+    shouldPoll: () => player.isOutput && player.playing,
   });
 }
 
 // ---------- player ----------
-const audio = $('#audio');
+// Two audio elements take turns: while one plays, the next queue item is preloaded in the other.
+// That gives gapless changes and, where the browser lets us set the volume, crossfades.
+// The active element is the one you hear; only its events drive the UI and the queue.
+const elements = [$('#audio'), $('#audio2')];
 const playerEl = $('#player');
 const OUTPUT_KEY = 'homeradio.output';
 const POS_KEY = 'homeradio.position';
+const FADE_KEY = 'homeradio.crossfade';
+// iPhone/iPad Safari ignores audio.volume, so fading cannot work there; gapless still does.
+const canFade = (() => {
+  const a = document.createElement('audio');
+  a.volume = 0.5;
+  return a.volume === 0.5 && !/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+})();
+const FADE_CHOICES = [0, 3, 6, 9, 12];
+const crossfadeSeconds = () => (canFade ? Math.max(0, Math.min(12, Number(localStorage.getItem(FADE_KEY)) || 0)) : 0);
 
 const player = {
+  active: 0,
   loadedItem: null,
+  next_: null,        // { itemId, el } preloaded in the idle element
+  fading: null,       // interval id while a crossfade runs
+  get el() { return elements[this.active]; },
+  get idle() { return elements[1 - this.active]; },
   get isOutput() { return localStorage.getItem(OUTPUT_KEY) === '1'; },
   set isOutput(v) { localStorage.setItem(OUTPUT_KEY, v ? '1' : '0'); },
   get current() { return queue.state?.current ?? null; },
+  get playing() { return !this.el.paused; },
 
   /** Called on every queue change: follow the server's current item. */
   sync() {
@@ -101,24 +119,129 @@ const player = {
     this.render();
     if (!this.isOutput) return;
     if (!cur) {
-      if (this.loadedItem) { audio.pause(); audio.removeAttribute('src'); this.loadedItem = null; }
+      if (this.loadedItem) { this.stopAll(); this.loadedItem = null; }
       return;
     }
     if (cur.id !== this.loadedItem) {
-      this.load(cur, this.autoplay || !audio.paused);
+      // the item we already started from the idle element (gapless or crossfade): nothing to load
+      if (this.next_?.itemId === cur.id && this.next_.started) {
+        this.loadedItem = cur.id;
+        this.next_ = null;
+      } else {
+        this.load(cur, this.autoplay || this.playing);
+      }
       this.autoplay = false;
     }
+    this.preloadNext();
+  },
+
+  stopAll() {
+    this.cancelFade();
+    for (const el of elements) { el.pause(); el.removeAttribute('src'); el.load(); }
+    this.next_ = null;
   },
 
   load(item, autoplay) {
+    this.cancelFade();
+    this.next_ = null;
+    for (const el of elements) if (el !== this.el) { el.pause(); el.removeAttribute('src'); }
+    const el = this.el;
+    el.volume = 1;
     this.loadedItem = item.id;
-    audio.src = `/api/tracks/${item.track.id}/stream`;
+    el.src = streamUrl(item);
     const saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
-    if (saved?.item === item.id && saved.position > 1) {
-      audio.addEventListener('loadedmetadata', () => { audio.currentTime = saved.position; }, { once: true });
-    }
-    if (autoplay) audio.play().catch(() => {});
+    const start = saved?.item === item.id && saved.position > 1 ? saved.position : (item.track.startSec > 0.5 ? item.track.startSec : 0);
+    if (start) el.addEventListener('loadedmetadata', () => { el.currentTime = start; }, { once: true });
+    if (autoplay) el.play().catch(() => {});
     this.updateMediaSession();
+  },
+
+  /** Loads the next upcoming item into the idle element so it can start without a gap. */
+  preloadNext() {
+    const nextItem = queue.state?.upcoming?.[0];
+    if (!this.isOutput || !nextItem) { if (this.next_ && !this.next_.started) this.dropPreload(); return; }
+    if (this.next_?.itemId === nextItem.id) return;
+    if (this.next_?.started || this.fading) return; // a fade is running: the idle element is still fading out
+    const el = this.idle;
+    el.pause();
+    el.volume = 1;
+    el.preload = 'auto';
+    el.src = streamUrl(nextItem);
+    const start = nextItem.track.startSec > 0.5 ? nextItem.track.startSec : 0;
+    if (start) el.addEventListener('loadedmetadata', () => { el.currentTime = start; }, { once: true });
+    el.load();
+    this.next_ = { itemId: nextItem.id, item: nextItem, el, started: false };
+  },
+
+  dropPreload() {
+    if (this.next_ && !this.next_.started) { this.next_.el.removeAttribute('src'); this.next_.el.load(); }
+    this.next_ = null;
+  },
+
+  /** Starts the preloaded item now. fade > 0 crossfades, 0 switches right away. */
+  startNext(fade = 0) {
+    const n = this.next_;
+    const cur = this.current;
+    if (!n || n.started || !cur || queue.state.upcoming?.[0]?.id !== n.itemId) return false;
+    n.started = true;
+    const old = this.el;
+    const incoming = n.el;
+    this.active = elements.indexOf(incoming);
+    localStorage.removeItem(POS_KEY);
+    if (fade > 0) {
+      incoming.volume = 0;
+      incoming.play().catch(() => {});
+      const t0 = performance.now();
+      this.fading = setInterval(() => {
+        const k = Math.min(1, (performance.now() - t0) / (fade * 1000));
+        incoming.volume = k;
+        old.volume = 1 - k;
+        if (k >= 1) this.finishFade(old);
+      }, 100);
+    } else {
+      incoming.volume = 1;
+      incoming.play().catch(() => {});
+      old.pause();
+    }
+    // tell the server; sync() then sees the item we already play and loads nothing
+    queue.next(cur.id);
+    return true;
+  },
+
+  finishFade(old) {
+    clearInterval(this.fading);
+    this.fading = null;
+    old.pause();
+    old.volume = 1;
+    old.removeAttribute('src');
+    this.el.volume = 1;
+    this.preloadNext();
+  },
+
+  cancelFade() {
+    if (!this.fading) return;
+    clearInterval(this.fading);
+    this.fading = null;
+    this.el.volume = 1;
+    this.idle.pause();
+    this.idle.volume = 1;
+  },
+
+  /** Checks on every timeupdate whether the crossfade should begin. */
+  maybeCrossfade() {
+    const fade = crossfadeSeconds();
+    const el = this.el;
+    if (!fade || this.fading || el.paused || !this.next_ || this.next_.started) return;
+    const end = this.current?.track.endSec > 0 && this.current.track.endSec < el.duration ? this.current.track.endSec : el.duration;
+    if (!Number.isFinite(end) || end < fade * 2) return; // very short tracks: just switch at the end
+    if (el.currentTime >= end - fade) this.startNext(fade);
+  },
+
+  /** The active track ended (or reached its trimmed end): continue without a gap. */
+  advance() {
+    if (this.startNext(0)) return;
+    this.autoplay = true;
+    this.next();
   },
 
   toggle() {
@@ -131,8 +254,8 @@ const player = {
       return;
     }
     if (this.loadedItem !== this.current.id) this.load(this.current, true);
-    else if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
+    else if (this.el.paused) { this.el.play().catch(() => {}); if (this.fading) this.idle.play().catch(() => {}); }
+    else { this.el.pause(); if (this.fading) this.idle.pause(); }
   },
 
   /** Starts playback on this device for a queue change the user just made here. */
@@ -142,9 +265,13 @@ const player = {
     try { await promise; } catch (e) { console.warn(e); }
   },
 
-  next() { if (this.current) queue.next(this.current.id); },
+  next() {
+    if (!this.current) return;
+    if (this.isOutput && this.playing && this.startNext(0)) return;
+    queue.next(this.current.id);
+  },
   prev() {
-    if (this.isOutput && audio.currentTime > 4) { audio.currentTime = 0; return; }
+    if (this.isOutput && this.el.currentTime > 4) { this.el.currentTime = 0; return; }
     queue.prev(this.current?.id ?? null);
   },
 
@@ -173,12 +300,15 @@ const player = {
   },
 
   updatePosition() {
-    if (!navigator.mediaSession?.setPositionState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    const el = this.el;
+    if (!navigator.mediaSession?.setPositionState || !Number.isFinite(el.duration) || el.duration <= 0) return;
     try {
-      navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(audio.currentTime, audio.duration) });
+      navigator.mediaSession.setPositionState({ duration: el.duration, playbackRate: el.playbackRate, position: Math.min(el.currentTime, el.duration) });
     } catch { /* older browsers */ }
   },
 };
+
+const streamUrl = (item) => `/api/tracks/${item.track.id}/stream`;
 
 const seek = $('#seek');
 let seeking = false;
@@ -187,47 +317,59 @@ $('#btn-next').addEventListener('click', () => player.next());
 $('#btn-prev').addEventListener('click', () => player.prev());
 seek.addEventListener('input', () => { seeking = true; });
 seek.addEventListener('change', () => {
-  if (Number.isFinite(audio.duration)) audio.currentTime = (seek.value / 1000) * audio.duration;
+  const el = player.el;
+  if (Number.isFinite(el.duration)) el.currentTime = (seek.value / 1000) * el.duration;
   seeking = false;
 });
 
-let lastSave = 0;
-audio.addEventListener('timeupdate', () => {
-  if (!seeking && Number.isFinite(audio.duration) && audio.duration > 0) seek.value = Math.round((audio.currentTime / audio.duration) * 1000);
-  $('#np-time').textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
-  if (Date.now() - lastSave > 5000) {
-    lastSave = Date.now();
-    localStorage.setItem(POS_KEY, JSON.stringify({ item: player.loadedItem, position: audio.currentTime }));
-    player.updatePosition();
-  }
-});
 const setPlaying = (on) => {
   playerEl.classList.toggle('playing', on);
   $('#btn-play').setAttribute('aria-label', tText(on ? 'player.pause' : 'player.play'));
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
 };
-audio.addEventListener('play', () => setPlaying(true));
-audio.addEventListener('pause', () => setPlaying(false));
-audio.addEventListener('loadedmetadata', () => player.updatePosition());
-audio.addEventListener('ended', () => {
-  localStorage.removeItem(POS_KEY);
-  player.autoplay = true;
-  player.next();
-});
-audio.addEventListener('error', () => {
-  // skip broken files instead of getting stuck
-  if (player.isOutput && player.current && audio.getAttribute('src')) setTimeout(() => { player.autoplay = true; player.next(); }, 800);
-});
+
+let lastSave = 0;
+for (const el of elements) {
+  const isActive = () => el === player.el;
+  el.addEventListener('timeupdate', () => {
+    if (!isActive()) return;
+    if (!seeking && Number.isFinite(el.duration) && el.duration > 0) seek.value = Math.round((el.currentTime / el.duration) * 1000);
+    $('#np-time').textContent = `${fmtTime(el.currentTime)} / ${fmtTime(el.duration)}`;
+    player.maybeCrossfade();
+    // trimmed end: skip trailing silence found by the analysis
+    const endSec = player.current?.track.endSec;
+    if (!crossfadeSeconds() && endSec > 0 && el.duration - endSec > 1.5 && el.currentTime >= endSec && !el.paused) player.advance();
+    if (Date.now() - lastSave > 5000) {
+      lastSave = Date.now();
+      localStorage.setItem(POS_KEY, JSON.stringify({ item: player.loadedItem, position: el.currentTime }));
+      player.updatePosition();
+    }
+  });
+  el.addEventListener('play', () => { if (isActive()) setPlaying(true); });
+  el.addEventListener('pause', () => { if (isActive()) setPlaying(false); });
+  el.addEventListener('loadedmetadata', () => { if (isActive()) player.updatePosition(); });
+  el.addEventListener('ended', () => {
+    if (!isActive()) return;
+    localStorage.removeItem(POS_KEY);
+    player.advance();
+  });
+  el.addEventListener('error', () => {
+    if (!el.getAttribute('src')) return;
+    if (!isActive()) { player.dropPreload(); return; } // a broken next file: load it normally later
+    // skip broken files instead of getting stuck
+    if (player.isOutput && player.current) setTimeout(() => { player.autoplay = true; player.next(); }, 800);
+  });
+}
 
 if ('mediaSession' in navigator) {
   const handlers = {
     play: () => player.toggle(),
-    pause: () => audio.pause(),
+    pause: () => { player.el.pause(); if (player.fading) player.idle.pause(); },
     previoustrack: () => player.prev(),
     nexttrack: () => { player.autoplay = true; player.next(); },
-    seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); },
-    seekforward: (d) => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 10)); },
-    seekto: (d) => { audio.currentTime = d.seekTime; player.updatePosition(); },
+    seekbackward: (d) => { player.el.currentTime = Math.max(0, player.el.currentTime - (d.seekOffset || 10)); },
+    seekforward: (d) => { player.el.currentTime = Math.min(player.el.duration || 0, player.el.currentTime + (d.seekOffset || 10)); },
+    seekto: (d) => { player.el.currentTime = d.seekTime; player.updatePosition(); },
   };
   for (const [action, fn] of Object.entries(handlers)) {
     try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported */ }
@@ -434,6 +576,9 @@ const views = {
         <h1>${t('settings.title')}</h1>
         <h2>${t('settings.language')}</h2>
         <div class="chips">${Object.entries(LANGUAGES).map(([code, name]) => `<button class="chip${code === lang ? ' active' : ''}" data-lang="${code}">${name}</button>`).join('')}</div>
+        <h2>${t('settings.crossfade')}</h2>
+        <p class="muted">${t(canFade ? 'settings.crossfadeHint' : 'settings.crossfadeUnsupported')}</p>
+        ${canFade ? `<div class="chips">${FADE_CHOICES.map((sec) => `<button class="chip${sec === crossfadeSeconds() ? ' active' : ''}" data-fade="${sec}">${sec ? t('settings.crossfadeSeconds', { n: sec }) : t('settings.crossfadeOff')}</button>`).join('')}</div>` : ''}
         <h2>${t('settings.address')}</h2>
         <p class="muted">${t('settings.addressHint')}</p>
         <p>${t('settings.current')}: <b>${esc(a.baseUrl)}</b> <span class="muted">(${t(`settings.source.${a.source}`)})</span></p>
@@ -451,6 +596,10 @@ const views = {
         <button class="btn" data-action="scan">${t('library.rescan')}</button>`,
       after() {
         $$('[data-lang]', view).forEach((b) => b.addEventListener('click', () => setLanguage(b.dataset.lang)));
+        $$('[data-fade]', view).forEach((b) => b.addEventListener('click', () => {
+          localStorage.setItem(FADE_KEY, b.dataset.fade);
+          $$('[data-fade]', view).forEach((x) => x.classList.toggle('active', x === b));
+        }));
         $('#address-form').addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
