@@ -11,7 +11,9 @@
 
 services:
   homeradio:
-    image: ${HOMERADIO_IMAGE:-ghcr.io/bse666/homeradio:latest}
+    # Feste Version: für ein Update hier die neue Nummer eintragen (Releases auf GitHub).
+    # "latest" folgt immer dem neuesten Stand von main.
+    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.5.0}
     container_name: homeradio
     pull_policy: always
     restart: unless-stopped

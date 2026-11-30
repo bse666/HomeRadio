@@ -7,6 +7,7 @@ export const COOKIE = 'homeradio_dj';
 // Reachable without the PIN: the wish page and what it needs.
 const PUBLIC_API = [
   /^\/api\/health$/,
+  /^\/api\/version$/,
   /^\/api\/config$/,
   /^\/api\/login$/,
   /^\/api\/guest\//,

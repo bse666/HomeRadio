@@ -4,6 +4,7 @@ import path from 'node:path';
 import { renderSVG } from 'uqr';
 import { TRACK_COLS } from './queue.js';
 import { DjAuth } from './auth.js';
+import { appVersion } from './version.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
 
@@ -40,7 +41,7 @@ function readJson(req, limit = 64 * 1024) {
 const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
-export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth() }) {
+export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion() }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -48,6 +49,7 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
 
   const routes = [
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
+    ['GET', /^\/api\/version$/, (req, res) => json(res, 200, { version })],
 
     ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req) })],
     ['POST', /^\/api\/login$/, async (req, res) => {

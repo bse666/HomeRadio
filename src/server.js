@@ -9,6 +9,7 @@ import { AddressBook } from './address.js';
 import { PlayQueue } from './queue.js';
 import { DjAuth } from './auth.js';
 import { Analyzer } from './analyzer.js';
+import { appVersion } from './version.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -58,7 +59,7 @@ export function main() {
     db, scanner, analyzer, coverDir: config.coverDir, addresses, language: config.language, auth: new DjAuth(config.djPin),
   });
   server.listen(config.port, config.host, () => {
-    console.log(`HomeRadio listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
+    console.log(`HomeRadio ${appVersion()} listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
   });
   // analysis runs after each scan, in the background, one file at a time
   const scanAndAnalyze = () => scanner.scan().then(() => analyzer.run()).catch((e) => console.error(e));
