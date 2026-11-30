@@ -91,7 +91,7 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 ### DJ-Panel und Party-Modus
 - [x] **DJ-Panel**: manuelle Auswahl zusätzlich zur Auto-Warteschlange. Titel/Alben aus Bibliothek und Suche
       als „Als Nächstes“ oder „Später“ einreihen, per Ziehen umsortieren, entfernen; die Auto-Warteschlange
-      füllt nur auf, was der DJ nicht belegt hat. Offen: Ziehen statt Pfeile, Crossfade.
+      füllt nur auf, was der DJ nicht belegt hat. Offen: Ziehen statt Pfeile.
 - [ ] **Party-Playlist**: aus einer DJ-Session gespeicherte Playlist, später wieder abspielbar.
 - [x] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
       können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gast), DJ-Panel steuert.
@@ -104,14 +104,16 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 
 ### Übergänge: Überblenden und passende Titelwahl
 **Überblenden (Crossfade)**
-- [ ] Im Browser: zwei `<audio>`-Elemente im Wechsel; ab „Ende minus Überblendzeit“ startet der nächste
-      Titel, Lautstärke per Web-Audio-`GainNode` (1–12 s einstellbar, 0 = aus). Bei 0 lückenlos:
-      nächsten Titel vorladen und am `ended` ohne Netzwerkpause starten.
-- Einschränkung iPhone/iPad: Safari ignoriert `audio.volume`; Web Audio geht, kann aber im Hintergrund und
-  auf dem Sperrbildschirm aussetzen. Deshalb auf iOS standardmäßig nur lückenlos, Überblenden als Option
-  „experimentell“. Zuverlässiges Überblenden für HomePods kommt mit dem serverseitigen Stream (AirPlay,
-  ffmpeg mischt die Übergänge), siehe Weg 2.
-- Stille am Anfang/Ende (aus der Analyse unten) wird übersprungen, damit Überblenden nicht in Stille läuft.
+- [x] Im Browser: zwei `<audio>`-Elemente (`#audio`, `#audio2`) im Wechsel. Der nächste Titel der
+      Warteschlange wird im freien Element vorgeladen; ab „Ende minus Überblendzeit“ startet er, die
+      Lautstärke wird per `audio.volume` gerampt (0/3/6/9/12 s je Gerät in den Einstellungen,
+      localStorage `homeradio.crossfade`; 0 = lückenlos). Das Gerät meldet den Wechsel mit `next(from)`
+      an den Server; `sync()` erkennt das schon laufende Element und lädt nichts neu.
+- Einschränkung iPhone/iPad: Safari ignoriert `audio.volume`. Dort nur lückenlos, die Einstellung zeigt
+  einen Hinweis. Web Audio wurde bewusst nicht genutzt, weil es im Hintergrund und auf dem Sperrbildschirm
+  aussetzen kann. Überblenden für HomePods kommt mit dem serverseitigen Stream (AirPlay, ffmpeg mischt
+  die Übergänge), siehe Weg 2.
+- [x] Stille am Anfang/Ende (aus der Analyse unten, `startSec`/`endSec` im Queue-Snapshot) wird übersprungen, damit Überblenden nicht in Stille läuft.
 
 **Passende Übergänge in der Auto-Warteschlange**
 - [x] Analyse beim Scan, einmal pro Datei, Ergebnis in Tabelle `analysis` (track_id, Version), läuft im
