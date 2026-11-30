@@ -302,6 +302,26 @@ const player = {
     else { this.el.pause(); if (this.fading) this.idle.pause(); }
   },
 
+  /** Stop: ends playback and goes back to the start of the track; a station's connection is closed. */
+  stop() {
+    this.cancelFade();
+    this.dropPreload();
+    localStorage.removeItem(POS_KEY);
+    for (const el of elements) if (el !== this.el) { el.pause(); el.removeAttribute('src'); }
+    const el = this.el;
+    el.pause();
+    if (this.radio) {
+      el.removeAttribute('src');
+      el.load(); // closes the stream; play opens a fresh one
+      this.loadedItem = null;
+    } else if (el.getAttribute('src')) {
+      const start = this.current?.track.startSec;
+      el.currentTime = start > 0.5 ? start : 0;
+    }
+    this.preloadNext();
+    setPlaying(false);
+  },
+
   /** Starts playback on this device for a queue change the user just made here. */
   async start(promise) {
     this.isOutput = true;
@@ -402,6 +422,7 @@ const seek = $('#seek');
 let seeking = false;
 $('#btn-play').addEventListener('click', () => player.toggle());
 $('#btn-next').addEventListener('click', () => player.next());
+$('#btn-stop').addEventListener('click', () => player.stop());
 $('#btn-prev').addEventListener('click', () => player.prev());
 
 // volume: inline slider on wide screens (the button mutes), a small pop-up on phones
@@ -487,6 +508,7 @@ if ('mediaSession' in navigator) {
   const handlers = {
     play: () => player.toggle(),
     pause: () => { player.el.pause(); if (player.fading) player.idle.pause(); },
+    stop: () => player.stop(),
     previoustrack: () => player.prev(),
     nexttrack: () => { player.autoplay = true; player.next(); },
     seekbackward: (d) => { player.el.currentTime = Math.max(0, player.el.currentTime - (d.seekOffset || 10)); },

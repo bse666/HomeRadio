@@ -74,6 +74,8 @@ und später für AirPlay/OwnTone und Podcast-Links.
 ### Kern
 - [x] Eigene Musik aus `MUSIC_DIR` scannen (Tags, Cover), nach Genre, Künstler, Album
 - [x] PWA-Player mit Warteschlange, Suche, Media Session (Sperrbildschirm), Fortsetzen nach Neuladen
+- [x] Stopp-Taste (Sven): beendet die Wiedergabe und springt an den Titelanfang, bei Internetradio wird die
+      Verbindung geschlossen; Abspielen startet neu. Auch als Media-Session-Aktion „stop“.
 - [x] Genre-Sender und „Alles zufällig“ als Endlos-Wiedergabe über die Auto-Warteschlange
 - [x] Oberfläche Deutsch/Englisch (i18n), Code auf Englisch
 - [x] Port 8420, variable Adresse wie HomeTV, M3U-Playlist

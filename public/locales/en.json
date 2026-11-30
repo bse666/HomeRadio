@@ -16,6 +16,7 @@
   "player.prev": "Previous",
   "player.play": "Play",
   "player.pause": "Pause",
+  "player.stop": "Stop",
   "player.next": "Next",
   "player.volume": "Volume on this device",
   "player.otherDevice": "Playing on another device · press play to move it here",
