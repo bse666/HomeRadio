@@ -68,6 +68,16 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       Wiedergabe-Verlauf in SQLite (`history`: track_id, user, played_at). Der Genre-Endlos-Mix in `app.js`
       (`maybeExtendRadio`) wird dann auf diese API umgestellt; die Genre-Sender nutzen dieselbe Logik.
 
+### DJ-Panel und Party-Modus
+- [ ] **DJ-Panel**: manuelle Auswahl zusätzlich zur Auto-Warteschlange. Titel/Alben aus Bibliothek und Suche
+      als „Als Nächstes“ oder „Später“ einreihen, per Ziehen umsortieren, entfernen; die Auto-Warteschlange
+      füllt nur auf, was der DJ nicht belegt hat. Optional Übergänge (Crossfade) und „Danach ähnlich weiter“.
+- [ ] **Party-Playlist**: aus einer DJ-Session gespeicherte Playlist, später wieder abspielbar.
+- [ ] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
+      können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gerät), DJ-Panel steuert.
+- [ ] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
+      Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
+
 ### HomeTV-artig
 - [ ] Echte Genre-„Sender“ mit festem Programm (alle hören dasselbe), Jingles/Ansagen dazwischen
 - [ ] Programmplan, z. B. morgens Podcasts, abends Chillout
