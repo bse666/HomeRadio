@@ -43,7 +43,7 @@ test('scan reads tags, groups albums and stores covers', async () => {
   assert.ok(fs.existsSync(path.join(coverDir, albums[1].cover)));
 
   const untagged = db.prepare("SELECT title, genre FROM tracks WHERE path LIKE '%untagged%'").get();
-  assert.deepEqual({ ...untagged }, { title: 'untagged', genre: 'Unknown Genre' });
+  assert.deepEqual({ ...untagged }, { title: 'untagged', genre: 'Loose File' }, 'top-level folder as genre fallback');
 });
 
 test('rescan is incremental and removes deleted files', async () => {
@@ -92,4 +92,29 @@ test('old German placeholders are migrated', () => {
   db = openDb(file);
   assert.deepEqual({ ...db.prepare('SELECT artist, genre FROM tracks').get() }, { artist: 'Unknown Artist', genre: 'Unknown Genre' });
   assert.equal(db.prepare('SELECT key FROM albums').get().key, 'unknown artist\u001fx');
+});
+
+test('genre tag wins over the folder; folder fallback can be turned off', async () => {
+  const { musicDir, coverDir, db } = setup();
+  writeMp3(path.join(musicDir, 'Jazz/Band/Album/1.mp3'), { title: 'Tagged', genre: 'Swing' });
+  writeMp3(path.join(musicDir, 'Jazz/Band/Album/2.mp3'), { title: 'Untagged' });
+  writeMp3(path.join(musicDir, 'top.mp3'), { title: 'Top' });
+  await new Scanner(db, { musicDir, coverDir }).scan();
+  const genres = Object.fromEntries(db.prepare('SELECT title, genre FROM tracks').all().map((r) => [r.title, r.genre]));
+  assert.deepEqual(genres, { Tagged: 'Swing', Untagged: 'Jazz', Top: 'Unknown Genre' });
+
+  const db2 = openDb(':memory:');
+  await new Scanner(db2, { musicDir, coverDir, folderGenre: false }).scan();
+  assert.equal(db2.prepare("SELECT genre FROM tracks WHERE title = 'Untagged'").get().genre, 'Unknown Genre');
+});
+
+test('changing the folder-genre setting re-reads unchanged files', async () => {
+  const { musicDir, coverDir, db } = setup();
+  writeMp3(path.join(musicDir, 'Funk/a.mp3'), { title: 'A' });
+  await new Scanner(db, { musicDir, coverDir, folderGenre: false }).scan();
+  assert.equal(db.prepare('SELECT genre FROM tracks').get().genre, 'Unknown Genre');
+  const s = await new Scanner(db, { musicDir, coverDir }).scan();
+  assert.equal(s.updated, 1);
+  assert.equal(db.prepare('SELECT genre FROM tracks').get().genre, 'Funk');
+  assert.equal((await new Scanner(db, { musicDir, coverDir }).scan()).updated, 0, 'only once');
 });

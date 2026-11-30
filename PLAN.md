@@ -10,7 +10,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
   - `src/config.js` – Umgebungsvariablen (`HOMERADIO_*`)
   - `src/db.js` – SQLite-Schema (`albums`, `tracks`) in `/data/homeradio.db`
   - `src/scanner.js` – liest `/music` rekursiv, Tags + Cover (eingebettet oder `cover.jpg`/`folder.jpg`),
-    inkrementell über mtime/Größe, entfernt gelöschte Dateien und leere Alben
+    inkrementell über mtime/Größe; Genre aus dem Tag, sonst oberster Ordner (abschaltbar), entfernt gelöschte Dateien und leere Alben
   - `src/address.js` – Adresse für andere Geräte (wie HomeTV, siehe unten)
   - `src/queue.js` – gemeinsame Warteschlange auf dem Server (Tabellen `queue_items`, `history`, `kv`),
     DJ-Aktionen, Party-Wünsche, Event `change` → Server-Sent Events `/api/events`
@@ -40,6 +40,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_MUSIC_DIR` | `/music` | Musikordner im Container |
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
+| `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 | `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
 
