@@ -77,6 +77,12 @@ und später für AirPlay/OwnTone und Podcast-Links.
 ### Kern
 - [x] Eigene Musik aus `MUSIC_DIR` scannen (Tags, Cover), nach Genre, Künstler, Album
 - [x] PWA-Player mit Warteschlange, Suche, Media Session (Sperrbildschirm), Fortsetzen nach Neuladen
+- [x] Fuzzy-Suche (Sven, v0.7.1, `src/search.js`) für Bibliothek, DJ-Pult und Wunschseite: jedes Suchwort
+      muss ein Wort des Eintrags treffen (Reihenfolge egal), exakt, als Anfang, im Wort oder mit Tippfehlern
+      (ab 4 Zeichen 1, ab 7 Zeichen 2, vertauschte Buchstaben zählen einfach). Groß/klein, Akzente und
+      ä/ae, ö/oe, ü/ue, ß/ss egal. Gewichtung Titel 1, Künstler 0,9, Album 0,8. Index im Speicher über alle
+      Wörter (jedes Wort einmal je Suchwort bewertet), prüft alle 5 s, ob sich die Bibliothek geändert hat.
+      Die Radio-Suche fragt weiter radio-browser.info.
 - [x] Stopp-Taste (Sven): beendet die Wiedergabe und springt an den Titelanfang, bei Internetradio wird die
       Verbindung geschlossen; Abspielen startet neu. Auch als Media-Session-Aktion „stop“.
 - [x] Genre-Sender und „Alles zufällig“ als Endlos-Wiedergabe über die Auto-Warteschlange
