@@ -6,8 +6,15 @@ import { TRACK_COLS } from './queue.js';
 import { DjAuth } from './auth.js';
 import { appVersion } from './version.js';
 import { Radio } from './radio.js';
+import { LibrarySearch } from './search.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
+
+/** "?, ?, ?" for an IN list (NULL when empty, so the query stays valid and finds nothing). */
+const marks = (list) => (list.length ? list.map(() => '?').join(', ') : 'NULL');
+const byKey = (rows, key) => new Map(rows.map((r) => [r[key], r]));
+/** Rows in the order of the given ids (the search ranking). */
+const inOrder = (ids, rows) => { const m = byKey(rows, 'id'); return ids.map((id) => m.get(id)).filter(Boolean); };
 
 const toBool = (rows) => rows.map((r) => ('hasCover' in r ? { ...r, hasCover: !!r.hasCover } : r));
 
@@ -17,10 +24,6 @@ function filters(params, { genre = 't.genre', artist = 'a.artist' } = {}) {
   if (params.get('genre')) { where.push(`${genre} = ? ${NOCASE}`); args.push(params.get('genre')); }
   if (params.get('artist')) { where.push(`${artist} = ? ${NOCASE}`); args.push(params.get('artist')); }
   return { sql: where.length ? `WHERE ${where.join(' AND ')}` : '', args };
-}
-
-function likeArg(q) {
-  return `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 }
 
 /** Returns a handler (req, res, url) => boolean that answers /api/* and /playlist.m3u. */
@@ -43,7 +46,7 @@ const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : 
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
 export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion(),
-  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null }) {
+  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null, search = new LibrarySearch(db) }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -77,11 +80,9 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['GET', /^\/api\/guest\/search$/, (req, res, url) => {
       const q = (url.searchParams.get('q') || '').trim();
       if (!queue.party.enabled || q.length < 2) return json(res, 200, []);
-      const like = likeArg(q);
-      json(res, 200, toBool(db.prepare(`SELECT t.id, t.title, t.artist, t.album_id AS albumId, (a.cover IS NOT NULL) AS hasCover
-        FROM tracks t JOIN albums a ON a.id = t.album_id
-        WHERE t.title LIKE ? ESCAPE '\\' OR t.artist LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\'
-        ORDER BY t.artist ${NOCASE}, t.title ${NOCASE} LIMIT 30`).all(like, like, like)));
+      const ids = search.search(q, { artists: 0, albums: 0, tracks: 30 }).tracks;
+      json(res, 200, inOrder(ids, toBool(db.prepare(`SELECT t.id, t.title, t.artist, t.album_id AS albumId, (a.cover IS NOT NULL) AS hasCover
+        FROM tracks t JOIN albums a ON a.id = t.album_id WHERE t.id IN (${marks(ids)})`).all(...ids))));
     }],
     ['POST', /^\/api\/guest\/wish$/, async (req, res) => {
       const b = await readJson(req, 4096);
@@ -297,15 +298,15 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['GET', /^\/api\/search$/, (req, res, url) => {
       const q = (url.searchParams.get('q') || '').trim();
       if (q.length < 2) return json(res, 200, { artists: [], albums: [], tracks: [] });
-      const like = likeArg(q);
+      const hits = search.search(q);
+      const counts = byKey(db.prepare(`SELECT artist AS name, COUNT(*) AS albumCount FROM albums
+        WHERE artist IN (${marks(hits.artists)}) GROUP BY artist`).all(...hits.artists), 'name');
       json(res, 200, {
-        artists: db.prepare(`SELECT artist AS name, COUNT(*) AS albumCount FROM albums
-          WHERE artist LIKE ? ESCAPE '\\' GROUP BY artist ${NOCASE} ORDER BY artist ${NOCASE} LIMIT 20`).all(like),
-        albums: toBool(db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN tracks t ON t.album_id = a.id
-          WHERE a.title LIKE ? ESCAPE '\\' GROUP BY a.id ORDER BY a.title ${NOCASE} LIMIT 30`).all(like)),
-        tracks: toBool(db.prepare(`SELECT ${TRACK_COLS} FROM tracks t JOIN albums a ON a.id = t.album_id
-          WHERE t.title LIKE ? ESCAPE '\\' OR t.artist LIKE ? ESCAPE '\\'
-          ORDER BY t.title ${NOCASE} LIMIT 50`).all(like, like)),
+        artists: hits.artists.map((name) => ({ name, albumCount: counts.get(name)?.albumCount ?? 0 })),
+        albums: inOrder(hits.albums, toBool(db.prepare(`SELECT ${ALBUM_COLS} FROM albums a JOIN tracks t ON t.album_id = a.id
+          WHERE a.id IN (${marks(hits.albums)}) GROUP BY a.id`).all(...hits.albums))),
+        tracks: inOrder(hits.tracks, toBool(db.prepare(`SELECT ${TRACK_COLS} FROM tracks t JOIN albums a ON a.id = t.album_id
+          WHERE t.id IN (${marks(hits.tracks)})`).all(...hits.tracks))),
       });
     }],
 
