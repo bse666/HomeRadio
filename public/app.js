@@ -721,7 +721,7 @@ function speakersHtml(a) {
         <input type="range" min="0" max="100" value="${s.volume}" data-spk-volume="${esc(s.id)}" aria-label="${esc(tText('speakers.volume', { name: s.name }))}">
         ${s.needsPin ? `<form class="pin" data-spk-pin="${esc(s.id)}"><input type="text" inputmode="numeric" maxlength="8" placeholder="PIN" aria-label="${esc(tText('speakers.pin', { name: s.name }))}"><button class="btn" type="submit">${t('speakers.pair')}</button></form>` : ''}
       </li>`).join('')}</ul>`
-    : `<p class="muted">${t('speakers.none')}</p>`;
+    : a.error ? '' : `<p class="muted">${t('speakers.none')}</p>`;
   return `
     <h1>${t('nav.speakers')}</h1>
     <p class="muted">${t('speakers.hint')}</p>
@@ -731,7 +731,9 @@ function speakersHtml(a) {
         : `<button class="btn primary" data-zone="start"${a.speakers.some((s) => s.selected) ? '' : ' disabled'}>${t('speakers.start')}</button>`}
       <button class="btn" data-zone="refresh">${t('speakers.refresh')}</button>
     </div>
-    ${a.error ? `<p class="warn">${t('speakers.unreachable')}</p>` : ''}
+    ${a.error
+    ? `<div class="warn"><p>${t('speakers.unreachable')}</p><p><code>${esc(a.error)}</code></p><p>${t('speakers.logsHint')}</p></div>`
+    : `<p class="muted">${t('speakers.status', { version: a.owntone?.version ?? '?', url: a.owntone?.url ?? '' })}</p>`}
     ${!a.active && !a.speakers.some((s) => s.selected) && a.speakers.length ? `<p class="muted">${t('speakers.pickFirst')}</p>` : ''}
     ${list}
     <h2>${t('settings.crossfade')}</h2>

@@ -171,8 +171,12 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
       if (!airplay?.available) return json(res, 200, { available: false, active: false, speakers: [] });
       let speakers = [];
       let error = null;
-      try { speakers = await airplay.owntone.outputs(); } catch (e) { error = e.message; }
-      json(res, 200, { ...airplay.state(), speakers, error });
+      let version = null;
+      try {
+        ({ version } = await airplay.owntone.info());
+        speakers = await airplay.owntone.outputs();
+      } catch (e) { error = e.message; }
+      json(res, 200, { ...airplay.state(), speakers, error, owntone: { url: airplay.owntone.baseUrl, version } });
     }],
     ['POST', /^\/api\/airplay\/(start|stop|play|pause)$/, async (req, res, url, [, action]) => {
       if (!airplay?.available) return json(res, 503, { error: 'AirPlay is not set up' });

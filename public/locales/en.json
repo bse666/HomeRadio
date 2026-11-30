@@ -169,5 +169,7 @@
   "speakers.none": "No AirPlay speakers found yet. They have to be switched on in the same network.",
   "speakers.pickFirst": "Switch on at least one speaker first.",
   "speakers.unreachable": "OwnTone is not reachable. Is the container running and is HOMERADIO_OWNTONE_URL right?",
-  "speakers.crossfadeHint": "Crossfade for AirPlay playback, independent of the browsers' settings."
+  "speakers.crossfadeHint": "Crossfade for AirPlay playback, independent of the browsers' settings.",
+  "speakers.status": "OwnTone {version} is running ({url}).",
+  "speakers.logsHint": "The cause is in the container log: <code>docker logs homeradio-owntone</code> (TrueNAS: app → logs of “owntone”). If the container stops right away, set <code>OWNTONE_DIAG=1</code>: it then keeps running after the error so the message stays visible."
 }

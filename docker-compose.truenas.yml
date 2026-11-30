@@ -13,7 +13,7 @@ services:
   homeradio:
     # Feste Version: für ein Update hier die neue Nummer eintragen (Releases auf GitHub).
     # "latest" folgt immer dem neuesten Stand von main.
-    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.1}
+    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.6.2}
     container_name: homeradio
     pull_policy: always
     restart: unless-stopped
@@ -61,30 +61,88 @@ services:
     network_mode: host
     restart: unless-stopped
     # ohne OpenRC starten: dessen cgroup-Verwaltung scheitert auf read-only /sys/fs/cgroup (TrueNAS).
-    # D-Bus und Avahi (für AirPlay/mDNS) selbst starten, dann OwnTone im Vordergrund.
+    # Das Startskript (unten unter configs) startet D-Bus, Avahi und OwnTone selbst und schreibt
+    # jeden Schritt ins Log. OWNTONE_DIAG=1: nach einem Fehler weiterlaufen statt neu zu starten.
     init: true
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        set -e
-        addgroup -g ${PGID:-568} owntone 2>/dev/null || true
-        adduser -D -H -u ${PUID:-568} -G owntone -h /dev/null -s /sbin/nologin owntone 2>/dev/null || true
-        mkdir -p /var/cache/owntone /run/dbus /run/avahi-daemon
-        chown -R owntone:owntone /var/cache/owntone
-        rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
-        dbus-uuidgen --ensure
-        dbus-daemon --system
-        avahi-daemon -D
-        exec owntone -f
+    environment:
+      PUID: ${PUID:-568}
+      PGID: ${PGID:-568}
+      OWNTONE_DIAG: ${OWNTONE_DIAG:-0}
+    entrypoint: ["/bin/sh", "/homeradio-owntone.sh"]
+    # der Healthcheck des Images fragt OpenRC; stattdessen die OwnTone-API
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3689/api/config || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
     configs:
       - source: owntone-conf
         target: /etc/owntone/owntone.conf
+      - source: owntone-start
+        target: /homeradio-owntone.sh
     volumes:
       - owntone-cache:/var/cache/owntone
       - owntone-media:/srv/media
 
 configs:
+  # Startskript für OwnTone ($$ steht für ein $ der Shell, sonst setzt Compose Variablen ein)
+  owntone-start:
+    content: |
+      log() { echo "[homeradio-owntone] $$*" >&2; }
+      fail() {
+        log "ERROR: $$*"
+        if [ "$$OWNTONE_DIAG" = 1 ]; then
+          log "OWNTONE_DIAG=1: the container keeps running for inspection: docker exec -it homeradio-owntone sh"
+          while :; do sleep 3600; done
+        fi
+        log "Hint: set OWNTONE_DIAG=1 to keep the container running after an error."
+        sleep 10
+        exit 1
+      }
+      log "starting $$(owntone -v 2>&1 | head -n 1), uid $$PUID, gid $$PGID"
+      [ -r /etc/owntone/owntone.conf ] || fail "config /etc/owntone/owntone.conf is missing (compose configs: owntone-conf)"
+
+      group=$$(getent group "$$PGID" | cut -d: -f1)
+      if [ -z "$$group" ]; then
+        addgroup -g "$$PGID" owntone || fail "cannot create group owntone with gid $$PGID"
+        group=owntone
+      fi
+      if ! id owntone >/dev/null 2>&1; then
+        adduser -D -H -u "$$PUID" -G "$$group" -h /dev/null -s /sbin/nologin owntone || fail "cannot create user owntone with uid $$PUID"
+      fi
+
+      mkdir -p /var/cache/owntone /run/dbus /run/avahi-daemon || fail "cannot create runtime folders"
+      chown -R owntone:"$$group" /var/cache/owntone || fail "cannot hand /var/cache/owntone to uid $$PUID"
+      su -s /bin/sh owntone -c 'touch /var/cache/owntone/.write-test && rm /var/cache/owntone/.write-test' \
+        || fail "/var/cache/owntone (volume owntone-cache) is not writable for uid $$PUID"
+
+      if netstat -ltn 2>/dev/null | grep -q '[:.]3689 '; then
+        fail "port 3689 is already in use on the host (another OwnTone or DAAP server?)"
+      fi
+      if netstat -lun 2>/dev/null | grep -q '[:.]5353 '; then
+        log "note: another mDNS responder already listens on port 5353 (host avahi?); sharing the port"
+      fi
+
+      rm -f /run/dbus/dbus.pid /run/dbus/pid /run/avahi-daemon/pid
+      dbus-uuidgen --ensure || fail "dbus-uuidgen failed"
+      log "starting dbus"
+      dbus-daemon --system || fail "dbus-daemon did not start"
+      log "starting avahi (mDNS, needed to find AirPlay speakers)"
+      avahi-daemon -D || fail "avahi-daemon did not start; see the lines above"
+      i=0
+      until avahi-daemon -c; do
+        i=$$((i + 1))
+        [ "$$i" -lt 20 ] || fail "avahi-daemon is not running after 10 s"
+        sleep 0.5
+      done
+
+      log "starting owntone"
+      if [ "$$OWNTONE_DIAG" = 1 ]; then
+        owntone -f
+        fail "owntone stopped with exit code $$?"
+      fi
+      exec owntone -f
   # minimale OwnTone-Einstellungen; HomeRadio liefert die Musik als Strom, OwnTone braucht keine Bibliothek
   owntone-conf:
     content: |
@@ -94,11 +152,17 @@ configs:
         logfile = "/dev/stderr"
         trusted_networks = { "lan", "localhost" }
         ipv6 = no
+        # HomeRadio nutzt nur die JSON-API: Websocket aus, weniger belegte Ports im Host-Netz
+        websocket_port = 0
       }
       library {
         name = "HomeRadio"
         port = 3689
         directories = { "/srv/media" }
+      }
+      # MPD-Schnittstelle aus (Port 6600 bleibt frei)
+      mpd {
+        port = 0
       }
 
 volumes:

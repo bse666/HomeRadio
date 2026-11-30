@@ -122,6 +122,7 @@ test('OwnTone client maps outputs and sends the right calls', async () => {
   const sent = [];
   const fetchImpl = async (url, init) => {
     sent.push([init.method, url.replace('http://nas:3689', ''), init.body ?? null]);
+    if (url.endsWith('/api/config')) return new Response(JSON.stringify({ version: '29.4', library_name: 'HomeRadio' }), { status: 200 });
     if (url.endsWith('/api/outputs')) {
       return new Response(JSON.stringify({ outputs: [
         { id: 123, name: 'Wohnzimmer', type: 'AirPlay', selected: true, volume: 40, needs_auth_key: false, requires_auth: false },
@@ -136,6 +137,8 @@ test('OwnTone client maps outputs and sends the right calls', async () => {
     { id: '123', name: 'Wohnzimmer', selected: true, volume: 40, needsPin: false, hasPassword: false },
     { id: '7', name: 'Küche', selected: false, volume: 0, needsPin: true, hasPassword: false },
   ]);
+  assert.deepEqual(await o.info(), { version: '29.4' });
+  sent.pop();
   await o.setOutput('7', { pin: '12 34', selected: true, volume: 130 });
   await o.playUrl('http://127.0.0.1:8420/api/airplay/stream/x.mp3');
   await o.stop();
@@ -151,7 +154,8 @@ test('OwnTone client maps outputs and sends the right calls', async () => {
 test('API: speakers page data, zone state in the snapshot, stream open to OwnTone only by token', async () => {
   const { db, ids, queue, zone } = setup();
   const outputs = [{ id: '1', name: 'HomePod', selected: true, volume: 30, needsPin: false, hasPassword: false }];
-  zone.owntone = { configured: true, outputs: async () => outputs, setOutput: async (id, b) => Object.assign(outputs[0], b), playUrl: async () => {}, stop: async () => {} };
+  let down = false;
+  zone.owntone = { configured: true, baseUrl: 'http://nas:3689', info: async () => { if (down) throw new Error('OwnTone not reachable: fetch failed'); return { version: '29.4' }; }, outputs: async () => outputs, setOutput: async (id, b) => Object.assign(outputs[0], b), playUrl: async () => {}, stop: async () => {} };
   const auth = new DjAuth('1234');
   const server = createServer({ db, scanner: null, coverDir: '/tmp', queue, airplay: zone, auth });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -161,7 +165,12 @@ test('API: speakers page data, zone state in the snapshot, stream open to OwnTon
   try {
     assert.equal((await (await call('GET', '/api/config')).json()).airplay, true);
     const a = await (await call('GET', '/api/airplay')).json();
-    assert.deepEqual(a, { available: true, active: false, playing: false, crossfade: 0, speakers: outputs, error: null });
+    assert.deepEqual(a, { available: true, active: false, playing: false, crossfade: 0, speakers: outputs, error: null, owntone: { url: 'http://nas:3689', version: '29.4' } });
+    // the speakers page shows OwnTone's state and the reason when it is down
+    down = true;
+    const d = await (await call('GET', '/api/airplay')).json();
+    assert.deepEqual([d.error, d.owntone, d.speakers], ['OwnTone not reachable: fetch failed', { url: 'http://nas:3689', version: null }, []]);
+    down = false;
     await call('PUT', '/api/airplay/speakers/1', { volume: 55 });
     assert.equal(outputs[0].volume, 55);
     queue.playNow(ids);
