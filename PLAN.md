@@ -115,6 +115,9 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       Lautstärke wird per `audio.volume` gerampt (0/3/6/9/12 s je Gerät in den Einstellungen,
       localStorage `homeradio.crossfade`; 0 = lückenlos). Das Gerät meldet den Wechsel mit `next(from)`
       an den Server; `sync()` erkennt das schon laufende Element und lädt nichts neu.
+- [x] Lautstärke pro Gerät: Regler in der Player-Leiste (breit: Regler + Stummtaste, Handy: Pop-up), nur für
+      diesen Browser (localStorage `homeradio.volume`), nie für den Stream oder andere Geräte. Wirkt als
+      Obergrenze auch während des Überblendens. Auf iPhone/iPad ausgeblendet (Tasten am Gerät).
 - Einschränkung iPhone/iPad: Safari ignoriert `audio.volume`. Dort nur lückenlos, die Einstellung zeigt
   einen Hinweis. Web Audio wurde bewusst nicht genutzt, weil es im Hintergrund und auf dem Sperrbildschirm
   aussetzen kann. Überblenden für HomePods kommt mit dem serverseitigen Stream (AirPlay, ffmpeg mischt

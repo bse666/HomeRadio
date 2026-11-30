@@ -59,6 +59,15 @@
         <button id="btn-next" class="icon-btn" data-i18n-aria="player.next">
           <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
         </button>
+        <div id="vol" class="vol" hidden>
+          <button id="btn-vol" class="icon-btn" data-i18n-aria="player.volume" aria-expanded="false">
+            <svg viewBox="0 0 24 24" class="i-vol"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+            <svg viewBox="0 0 24 24" class="i-mute"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>
+          </button>
+          <div class="vol-pop">
+            <input type="range" id="volume" min="0" max="100" step="1" value="100" data-i18n-aria="player.volume">
+          </div>
+        </div>
       </div>
     </div>
   </footer>

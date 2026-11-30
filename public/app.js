@@ -92,12 +92,21 @@ const playerEl = $('#player');
 const OUTPUT_KEY = 'homeradio.output';
 const POS_KEY = 'homeradio.position';
 const FADE_KEY = 'homeradio.crossfade';
-// iPhone/iPad Safari ignores audio.volume, so fading cannot work there; gapless still does.
-const canFade = (() => {
+const VOLUME_KEY = 'homeradio.volume';
+// iPhone/iPad Safari ignores audio.volume: no volume slider and no fading there (gapless still works),
+// the device buttons set the volume.
+const canSetVolume = (() => {
   const a = document.createElement('audio');
   a.volume = 0.5;
   return a.volume === 0.5 && !/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 })();
+const canFade = canSetVolume;
+/** Volume of this device's output (0..1); only this browser, never the stream or other devices. */
+const deviceVolume = () => {
+  if (!canSetVolume) return 1;
+  const v = Number(localStorage.getItem(VOLUME_KEY) ?? 1);
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+};
 const FADE_CHOICES = [0, 3, 6, 9, 12];
 const crossfadeSeconds = () => (canFade ? Math.max(0, Math.min(12, Number(localStorage.getItem(FADE_KEY)) || 0)) : 0);
 
@@ -146,7 +155,7 @@ const player = {
     this.next_ = null;
     for (const el of elements) if (el !== this.el) { el.pause(); el.removeAttribute('src'); }
     const el = this.el;
-    el.volume = 1;
+    el.volume = deviceVolume();
     this.loadedItem = item.id;
     el.src = streamUrl(item);
     const saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
@@ -164,7 +173,7 @@ const player = {
     if (this.next_?.started || this.fading) return; // a fade is running: the idle element is still fading out
     const el = this.idle;
     el.pause();
-    el.volume = 1;
+    el.volume = deviceVolume();
     el.preload = 'auto';
     el.src = streamUrl(nextItem);
     const start = nextItem.track.startSec > 0.5 ? nextItem.track.startSec : 0;
@@ -194,12 +203,13 @@ const player = {
       const t0 = performance.now();
       this.fading = setInterval(() => {
         const k = Math.min(1, (performance.now() - t0) / (fade * 1000));
-        incoming.volume = k;
-        old.volume = 1 - k;
+        const v = deviceVolume(); // read each step, so the slider works during a fade
+        incoming.volume = k * v;
+        old.volume = (1 - k) * v;
         if (k >= 1) this.finishFade(old);
       }, 100);
     } else {
-      incoming.volume = 1;
+      incoming.volume = deviceVolume();
       incoming.play().catch(() => {});
       old.pause();
     }
@@ -212,9 +222,9 @@ const player = {
     clearInterval(this.fading);
     this.fading = null;
     old.pause();
-    old.volume = 1;
+    old.volume = deviceVolume();
     old.removeAttribute('src');
-    this.el.volume = 1;
+    this.el.volume = deviceVolume();
     this.preloadNext();
   },
 
@@ -222,9 +232,16 @@ const player = {
     if (!this.fading) return;
     clearInterval(this.fading);
     this.fading = null;
-    this.el.volume = 1;
+    this.el.volume = deviceVolume();
     this.idle.pause();
-    this.idle.volume = 1;
+    this.idle.volume = deviceVolume();
+  },
+
+  /** Sets this device's volume; a running fade picks it up on its next step. */
+  setVolume(v) {
+    localStorage.setItem(VOLUME_KEY, String(Math.max(0, Math.min(1, v))));
+    if (!this.fading) for (const el of elements) el.volume = deviceVolume();
+    renderVolume();
   },
 
   /** Checks on every timeupdate whether the crossfade should begin. */
@@ -284,6 +301,7 @@ const player = {
     $('#np-title').textContent = tr.title;
     $('#np-artist').textContent = [artistName(tr.artist), tr.album].filter(Boolean).join(' · ');
     $('#np-remote').hidden = this.isOutput;
+    $('#vol').hidden = !canSetVolume || !this.isOutput;
     const img = $('#np-cover');
     if (tr.hasCover) { img.src = coverUrl(tr.albumId); img.style.visibility = ''; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
     document.title = `${tr.title} – HomeRadio`;
@@ -315,6 +333,36 @@ let seeking = false;
 $('#btn-play').addEventListener('click', () => player.toggle());
 $('#btn-next').addEventListener('click', () => player.next());
 $('#btn-prev').addEventListener('click', () => player.prev());
+
+// volume: inline slider on wide screens (the button mutes), a small pop-up on phones
+const volEl = $('#vol');
+const volInput = $('#volume');
+let volBeforeMute = 1;
+function renderVolume() {
+  const v = deviceVolume();
+  volInput.value = Math.round(v * 100);
+  volEl.classList.toggle('muted', v === 0);
+  volInput.setAttribute('aria-valuetext', `${Math.round(v * 100)} %`);
+}
+volInput.addEventListener('input', () => player.setVolume(volInput.value / 100));
+$('#btn-vol').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (matchMedia('(min-width: 721px)').matches) {
+    const v = deviceVolume();
+    if (v > 0) { volBeforeMute = v; player.setVolume(0); } else player.setVolume(volBeforeMute || 1);
+    return;
+  }
+  const open = !volEl.classList.contains('open');
+  volEl.classList.toggle('open', open);
+  $('#btn-vol').setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', (e) => {
+  if (volEl.classList.contains('open') && !volEl.contains(e.target)) {
+    volEl.classList.remove('open');
+    $('#btn-vol').setAttribute('aria-expanded', 'false');
+  }
+});
+renderVolume();
 seek.addEventListener('input', () => { seeking = true; });
 seek.addEventListener('change', () => {
   const el = player.el;
