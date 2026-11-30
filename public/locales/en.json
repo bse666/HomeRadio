@@ -108,5 +108,14 @@
   "settings.lastScan": "{tracks} tracks · last scan: {when}",
   "settings.never": "never",
   "error.server": "Server not reachable",
-  "nav.tracks": "Tracks"
+  "nav.tracks": "Tracks",
+  "party.scan": "Scan with your phone to request songs",
+  "party.qrAlt": "QR code for the request page",
+  "wish.pageTitle": "Song request",
+  "wish.nowPlaying": "Now playing",
+  "login.title": "DJ PIN",
+  "login.hint": "This area is protected. Enter the PIN set in HOMERADIO_DJ_PIN.",
+  "login.pin": "PIN",
+  "login.submit": "Unlock",
+  "login.wrong": "Wrong PIN."
 }

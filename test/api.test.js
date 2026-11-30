@@ -127,7 +127,7 @@ test('read and save the address and use it in the playlist', async () => {
 test('queue API, event stream and party wishes', async () => {
   const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  assert.deepEqual((await get('/api/config')).body, { language: 'de' });
+  assert.deepEqual((await get('/api/config')).body, { language: 'de', pin: false, dj: true });
 
   await put('/api/queue/auto', { mode: 'off' });
   const tracks = (await get('/api/tracks')).body;
@@ -146,14 +146,37 @@ test('queue API, event stream and party wishes', async () => {
   assert.match(await read(), new RegExp(`"title":"${tracks[1].title}"`));
   ctrl.abort();
 
-  assert.equal((await post('/api/wishes', { trackId: tracks[0].id, guest: 'Ann' })).status, 403);
+  assert.equal((await post('/api/guest/wish', { trackId: tracks[0].id, guest: 'Ann' })).status, 403);
   await put('/api/party', { enabled: true, approval: true });
-  const wish = await post('/api/wishes', { trackId: tracks[0].id, guest: 'Ann' });
+  const wish = await post('/api/guest/wish', { trackId: tracks[0].id, guest: 'Ann' });
   assert.equal(wish.status, 201);
   const { id } = await wish.json();
   s = await (await post(`/api/queue/${id}/approve`)).json();
   assert.ok(s.upcoming.some((i) => i.id === id && i.requestedBy === 'Ann'));
   assert.equal((await fetch(`${base}/api/queue/${id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(`${base}/api/queue/99999`, { method: 'DELETE' })).status, 404);
+  await put('/api/party', { enabled: false });
+});
+
+test('guest page, guest API and QR code', async () => {
+  const page = await get('/wish');
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.body.toString(), /href="#\/|href="\/#/, 'no links into the app');
+  const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  await put('/api/party', { enabled: false });
+  assert.deepEqual((await get('/api/guest/search?q=song')).body, [], 'no search while party mode is off');
+  await put('/api/party', { enabled: true, approval: false });
+  const found = (await get('/api/guest/search?q=song')).body;
+  assert.deepEqual(found.map((x) => x.title).sort(), ['Song One', 'Song Two']);
+  assert.deepEqual(Object.keys(found[0]).sort(), ['albumId', 'artist', 'hasCover', 'id', 'title']);
+
+  const state = (await get('/api/guest/state')).body;
+  assert.equal(state.party.enabled, true);
+  assert.ok(!('auto' in state) && !('pending' in state), 'guests see no settings');
+
+  const qr = await get('/api/party/qr.svg');
+  assert.equal(qr.headers.get('content-type'), 'image/svg+xml');
+  assert.match(qr.body.toString(), /^<svg/);
   await put('/api/party', { enabled: false });
 });

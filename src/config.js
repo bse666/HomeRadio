@@ -17,6 +17,8 @@ export function loadConfig(env = process.env) {
     // Minutes between automatic scans, 0 = only at start and on demand
     // UI language for clients that have not chosen one (locales in public/locales)
     language: env.HOMERADIO_LANGUAGE || 'de',
+    // Optional PIN that protects everything except the guest wish page
+    djPin: env.HOMERADIO_DJ_PIN || '',
     scanIntervalMin: Number(env.HOMERADIO_SCAN_INTERVAL_MINUTES ?? 60),
   };
 }

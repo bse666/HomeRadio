@@ -41,6 +41,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_DATA_DIR` | `/data` | DB, Cover, `settings.json` |
 | `HOMERADIO_SCAN_INTERVAL_MINUTES` | `60` | automatische Scans, `0` = nur beim Start |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
+| `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
 
 ### Adresse (wie HomeTV)
 
@@ -56,7 +57,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
 `GET /api/config`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
-`POST /api/wishes`.
+`POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
 ## Feature-Plan
 
@@ -90,7 +91,10 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 - [ ] **Party-Playlist**: aus einer DJ-Session gespeicherte Playlist, später wieder abspielbar.
 - [x] **Party-Modus** (eigene Adresse, z. B. `/party`): große Anzeige „Läuft jetzt / Als Nächstes“, Gäste
       können Wünsche einreichen (optional mit Freigabe durch den DJ, Limit pro Gast), DJ-Panel steuert.
-      Offen: QR-Code mit der Party-Adresse, eigene Ansicht ohne Navigation für einen Fernseher.
+- [x] **Wunschseite** `/wish` für Gäste per QR-Code (im DJ-Pult und auf `#/party`): ohne Navigation,
+      nutzt nur `/api/guest/*` (Status, Suche, Wunsch). Adresse aus der Adress-Logik (`HOMERADIO_BASE_URL`).
+- [x] **DJ-PIN** (`HOMERADIO_DJ_PIN`, optional): sperrt alles außer Wunschseite, Gast-API, Cover, QR, Health.
+      Nach PIN-Eingabe Cookie pro Gerät (`src/auth.js`).
 - [x] Architektur: Warteschlange wandert vom Browser auf den Server (`queue`-Tabelle, Quelle `dj`|`auto`|`wish`),
       Clients synchronisieren per Server-Sent Events. Voraussetzung auch für serverseitiges AirPlay (Weg 2).
 
@@ -111,6 +115,5 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
 ## Offene Punkte
 - Image wird erst gebaut, wenn der Stand auf `main` liegt (CI-Workflow); bis dahin lokal `docker build`.
 - Dauer wird bei VBR-MP3 ohne Xing-Header nur geschätzt (Scan ohne Vollanalyse, bewusst schnell).
-- Keine Authentifizierung: Port nur im Heimnetz freigeben. Jeder im Netz kann das DJ-Pult öffnen;
-  ein DJ-PIN gehört zu „Mehrere Nutzer“.
+- Ohne `HOMERADIO_DJ_PIN` kann jeder im Netz das DJ-Pult öffnen. Port nur im Heimnetz freigeben.
 - Pause/Play wirkt nur auf dem Ausgabegerät; andere Geräte können weiterschalten und die Warteschlange ändern.

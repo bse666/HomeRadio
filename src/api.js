@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { renderSVG } from 'uqr';
 import { TRACK_COLS } from './queue.js';
+import { DjAuth } from './auth.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
 
@@ -38,7 +40,7 @@ function readJson(req, limit = 64 * 1024) {
 const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []);
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
-export function createApi({ db, scanner, coverDir, addresses, queue, language = 'de' }) {
+export function createApi({ db, scanner, coverDir, addresses, queue, language = 'de', auth = new DjAuth() }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -47,7 +49,46 @@ export function createApi({ db, scanner, coverDir, addresses, queue, language = 
   const routes = [
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
 
-    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language })],
+    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req) })],
+    ['POST', /^\/api\/login$/, async (req, res) => {
+      const b = await readJson(req, 1024);
+      if (!auth.check(b.pin)) {
+        await new Promise((r) => setTimeout(r, 600)); // slow down guessing
+        return json(res, 401, { error: 'Wrong PIN' });
+      }
+      res.setHeader('Set-Cookie', auth.cookieHeader());
+      json(res, 200, { ok: true });
+    }],
+
+    // ----- guest wish page: read the party state, search, wish -----
+    ['GET', /^\/api\/guest\/state$/, (req, res) => {
+      const s = queue.snapshot();
+      const slim = (i) => i && { title: i.track.title, artist: i.track.artist, albumId: i.track.albumId, hasCover: i.track.hasCover, requestedBy: i.source === 'wish' ? i.requestedBy : null };
+      json(res, 200, {
+        party: { enabled: s.party.enabled, approval: s.party.approval },
+        current: slim(s.current),
+        upcoming: s.upcoming.slice(0, 5).map(slim),
+      });
+    }],
+    ['GET', /^\/api\/guest\/search$/, (req, res, url) => {
+      const q = (url.searchParams.get('q') || '').trim();
+      if (!queue.party.enabled || q.length < 2) return json(res, 200, []);
+      const like = likeArg(q);
+      json(res, 200, toBool(db.prepare(`SELECT t.id, t.title, t.artist, t.album_id AS albumId, (a.cover IS NOT NULL) AS hasCover
+        FROM tracks t JOIN albums a ON a.id = t.album_id
+        WHERE t.title LIKE ? ESCAPE '\\' OR t.artist LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\'
+        ORDER BY t.artist ${NOCASE}, t.title ${NOCASE} LIMIT 30`).all(like, like, like)));
+    }],
+    ['POST', /^\/api\/guest\/wish$/, async (req, res) => {
+      const b = await readJson(req, 4096);
+      const id = queue.wish(Number(b.trackId), b.guest);
+      json(res, 201, { id, pending: queue.party.approval });
+    }],
+    ['GET', /^\/api\/party\/qr\.svg$/, (req, res) => {
+      const url = `${addresses.resolve(req.headers).baseUrl}/wish`;
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      res.end(renderSVG(url, { border: 2 }));
+    }],
 
     // ----- shared queue -----
     ['GET', /^\/api\/queue$/, (req, res) => json(res, 200, queue.snapshot())],
@@ -94,11 +135,6 @@ export function createApi({ db, scanner, coverDir, addresses, queue, language = 
     ['DELETE', /^\/api\/queue\/(\d+)$/, (req, res, url, [, id]) => { queue.remove(Number(id)); json(res, 200, queue.snapshot()); }],
     ['PUT', /^\/api\/queue\/auto$/, async (req, res) => json(res, 200, queue.setAuto(await readJson(req)))],
     ['PUT', /^\/api\/party$/, async (req, res) => json(res, 200, queue.setParty(await readJson(req)))],
-    ['POST', /^\/api\/wishes$/, async (req, res) => {
-      const b = await readJson(req);
-      const id = queue.wish(Number(b.trackId), b.guest);
-      json(res, 201, { id, pending: queue.party.approval });
-    }],
 
     ['GET', /^\/api\/address$/, (req, res) => json(res, 200, addressInfo(req))],
     ['PUT', /^\/api\/address$/, async (req, res) => {
@@ -221,6 +257,10 @@ export function createApi({ db, scanner, coverDir, addresses, queue, language = 
 
   return (req, res, url) => {
     if (!url.pathname.startsWith('/api/') && url.pathname !== '/playlist.m3u') return false;
+    if (!auth.isPublic(url.pathname) && !auth.allowed(req)) {
+      json(res, 401, { error: 'DJ PIN required' });
+      return true;
+    }
     for (const [method, re, handler] of routes) {
       const m = url.pathname.match(re);
       if (!m) continue;

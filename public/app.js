@@ -417,9 +417,9 @@ const views = {
   },
 
   async party() {
-    const s = await api('/queue');
+    const [s, address] = await Promise.all([api('/queue'), api('/address')]);
     setState(s);
-    return { html: partyHtml(s), after: bindParty, live: true };
+    return { html: partyHtml(s, address), live: true };
   },
 
   async settings() {
@@ -504,7 +504,7 @@ function djQueueHtml(s) {
 function djHtml(s, genres, address) {
   const a = s.auto;
   const num = (key, field, min, max) => `<label class="num"><span>${t(key)}</span><input type="number" name="${field}" min="${min}" max="${max}" value="${a[field]}"></label>`;
-  const partyUrl = `${address.baseUrl}/#/party`;
+  const partyUrl = `${address.baseUrl}/wish`;
   return `
     <h1>${t('dj.title')}</h1>
     <div class="dj">
@@ -531,7 +531,8 @@ function djHtml(s, genres, address) {
           <label class="check"><input type="checkbox" name="enabled"${s.party.enabled ? ' checked' : ''}> ${t('party.enabled')}</label>
           <label class="check"><input type="checkbox" name="approval"${s.party.approval ? ' checked' : ''}> ${t('party.approval')}</label>
           <label class="num"><span>${t('party.max')}</span><input type="number" name="maxWishesPerGuest" min="1" max="50" value="${s.party.maxWishesPerGuest}"></label>
-          <p class="muted">${t('party.link', { url: raw(`<a class="link" href="#/party">${esc(partyUrl)}</a>`) })}</p>
+          <p class="muted">${t('party.link', { url: raw(`<a class="link" href="/wish">${esc(partyUrl)}</a>`) })}</p>
+          ${s.party.enabled ? qrHtml(address) : ''}
         </form>
       </aside>
     </div>`;
@@ -566,12 +567,13 @@ function bindDj() {
   });
   $('#party-form').addEventListener('change', (e) => {
     const f = new FormData(e.currentTarget);
-    api('/party', { method: 'PUT', body: { enabled: f.has('enabled'), approval: f.has('approval'), maxWishesPerGuest: Number(f.get('maxWishesPerGuest')) } });
+    const wasEnabled = queue.state?.party.enabled;
+    api('/party', { method: 'PUT', body: { enabled: f.has('enabled'), approval: f.has('approval'), maxWishesPerGuest: Number(f.get('maxWishesPerGuest')) } })
+      .then(() => { if (wasEnabled !== f.has('enabled')) route(); });
   });
 }
 
 // ---------- party page ----------
-const GUEST_KEY = 'homeradio.guest';
 
 function partyNowHtml(s) {
   const cur = s.current;
@@ -584,50 +586,20 @@ function partyNowHtml(s) {
     ${next.length ? `<h2>${t('party.next')}</h2><ol class="party-next">${next.map((it) => `<li><b>${esc(it.track.title)}</b> · ${esc(artistName(it.track.artist))} ${it.source === 'wish' ? sourceBadge(it) : ''}</li>`).join('')}</ol>` : ''}`;
 }
 
-function partyHtml(s) {
-  return `
-    <div id="party-now">${partyNowHtml(s)}</div>
-    <section class="panel party-wish">
-      <h2>${t('party.wishTitle')}</h2>
-      ${s.party.enabled ? `
-        <input type="text" id="guest" placeholder="${esc(tText('party.name'))}" aria-label="${esc(tText('party.name'))}" value="${esc(localStorage.getItem(GUEST_KEY) || '')}" maxlength="40">
-        <input type="search" id="wish-q" placeholder="${esc(tText('party.searchHint'))}" aria-label="${esc(tText('party.searchHint'))}">
-        <p id="wish-msg" role="status"></p>
-        <ul class="list" id="wish-results"></ul>` : `<p class="muted">${t('party.off')}</p>`}
-    </section>`;
+function qrHtml(address) {
+  const url = `${address.baseUrl}/wish`;
+  return `<figure class="qr">
+    <img src="/api/party/qr.svg" alt="${esc(tText('party.qrAlt'))}" width="220" height="220">
+    <figcaption>${t('party.scan')}<br><a class="link" href="/wish">${esc(url)}</a></figcaption>
+  </figure>`;
 }
 
-function bindParty() {
-  const q = $('#wish-q');
-  if (!q) return;
-  let timer;
-  q.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const term = q.value.trim();
-      const box = $('#wish-results');
-      if (term.length < 2) { box.innerHTML = ''; return; }
-      const r = await api(`/search?q=${enc(term)}`);
-      box.innerHTML = r.tracks.slice(0, 20).map((tr) => `
-        <li class="track"><span class="row static">${art(tr.albumId, tr.hasCover, tr.album, 'thumb art')}
-          <span class="main"><div>${esc(tr.title)}</div><div class="sub">${esc(artistName(tr.artist))}</div></span></span>
-          <span class="row-actions"><button class="btn primary" data-wish="${tr.id}">${t('track.wish')}</button></span></li>`).join('');
-      $$('[data-wish]', box).forEach((b) => b.addEventListener('click', async () => {
-        const guest = $('#guest').value.trim();
-        localStorage.setItem(GUEST_KEY, guest);
-        const msg = $('#wish-msg');
-        try {
-          const res = await api('/wishes', { method: 'POST', body: { trackId: Number(b.dataset.wish), guest } });
-          msg.className = 'ok';
-          msg.textContent = tText(res.pending ? 'party.sentPending' : 'party.sent');
-          b.disabled = true;
-        } catch (err) {
-          msg.className = 'warn';
-          msg.textContent = [403, 409, 429].includes(err.status) ? tText(`party.error.${err.status}`) : err.message;
-        }
-      }));
-    }, 250);
-  });
+function partyHtml(s, address) {
+  return `
+    <div class="party-layout">
+      <div id="party-now">${partyNowHtml(s)}</div>
+      ${s.party.enabled ? qrHtml(address) : `<p class="muted">${t('party.off')}</p>`}
+    </div>`;
 }
 
 /** Re-renders only the live parts of the DJ and party pages, keeping form input intact. */
@@ -658,8 +630,30 @@ async function route() {
     bindCommon();
     r.after?.();
   } catch (e) {
+    if (e.status === 401) return showLogin();
     view.innerHTML = `<div class="empty"><h1>${t('error.server')}</h1><p>${esc(e.message)}</p></div>`;
   }
+}
+
+function showLogin() {
+  view.innerHTML = `<form class="empty login" id="login-form">
+    <h1>${t('login.title')}</h1>
+    <p class="muted">${t('login.hint')}</p>
+    <input type="password" id="pin" inputmode="numeric" autocomplete="current-password" aria-label="${esc(tText('login.pin'))}" placeholder="${esc(tText('login.pin'))}">
+    <button class="btn primary" type="submit">${t('login.submit')}</button>
+    <p id="login-msg" class="warn" hidden></p>
+  </form>`;
+  $('#pin').focus();
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/login', { method: 'POST', body: { pin: $('#pin').value } });
+      location.reload();
+    } catch {
+      $('#login-msg').hidden = false;
+      $('#login-msg').textContent = tText('login.wrong');
+    }
+  });
 }
 
 // ---------- search ----------
@@ -679,6 +673,7 @@ $('#search-form').addEventListener('submit', (e) => {
 await initI18n();
 applyI18n(document);
 window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-connectEvents();
+const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ dj: true }));
+if (cfg.dj) connectEvents();
 route();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

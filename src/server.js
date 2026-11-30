@@ -7,13 +7,15 @@ import { Scanner } from './scanner.js';
 import { createApi, sendFile } from './api.js';
 import { AddressBook } from './address.js';
 import { PlayQueue } from './queue.js';
+import { DjAuth } from './auth.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createServer({
-  db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de', publicDir = PUBLIC_DIR,
+  db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de',
+  auth = new DjAuth(), publicDir = PUBLIC_DIR,
 }) {
-  const api = createApi({ db, scanner, coverDir, addresses, queue, language });
+  const api = createApi({ db, scanner, coverDir, addresses, queue, language, auth });
   return http.createServer((req, res) => {
     let url;
     try {
@@ -34,7 +36,8 @@ export function createServer({
       res.writeHead(400);
       return res.end();
     }
-    const file = path.join(publicDir, path.normalize(rel === '/' ? '/index.html' : rel));
+    const page = { '/': '/index.html', '/wish': '/wish.html', '/wish/': '/wish.html' }[rel] ?? rel;
+    const file = path.join(publicDir, path.normalize(page));
     if (!file.startsWith(publicDir + path.sep)) {
       res.writeHead(403);
       return res.end();
@@ -49,7 +52,9 @@ export function main() {
   const db = openDb(config.dbFile);
   const scanner = new Scanner(db, { ...config, log: (m) => console.log(`[scan] ${m}`) });
   const addresses = new AddressBook(config.settingsFile, config.baseUrl);
-  const server = createServer({ db, scanner, coverDir: config.coverDir, addresses, language: config.language });
+  const server = createServer({
+    db, scanner, coverDir: config.coverDir, addresses, language: config.language, auth: new DjAuth(config.djPin),
+  });
   server.listen(config.port, config.host, () => {
     console.log(`HomeRadio listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
   });

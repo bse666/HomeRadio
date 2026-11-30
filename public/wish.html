@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HomeRadio</title>
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<!-- Guest page: deliberately no navigation and no links into the rest of the app. -->
+<body class="guest">
+  <header class="top">
+    <span class="brand"><img src="/icons/icon.svg" alt="" width="28" height="28"><span data-i18n="wish.pageTitle"></span></span>
+  </header>
+  <main id="view">
+    <section id="now" aria-live="polite"></section>
+    <section class="panel party-wish" id="wish-box"></section>
+  </main>
+  <script type="module" src="/wish.js"></script>
+</body>
+</html>

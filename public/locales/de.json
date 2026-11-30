@@ -108,5 +108,14 @@
   "settings.lastScan": "{tracks} Titel · zuletzt eingelesen: {when}",
   "settings.never": "noch nie",
   "error.server": "Server nicht erreichbar",
-  "nav.tracks": "Titel"
+  "nav.tracks": "Titel",
+  "party.scan": "Mit dem Handy scannen, um dir Titel zu wünschen",
+  "party.qrAlt": "QR-Code zur Wunschseite",
+  "wish.pageTitle": "Musikwunsch",
+  "wish.nowPlaying": "Läuft gerade",
+  "login.title": "DJ-PIN",
+  "login.hint": "Dieser Bereich ist geschützt. Gib die PIN ein, die in HOMERADIO_DJ_PIN festgelegt ist.",
+  "login.pin": "PIN",
+  "login.submit": "Entsperren",
+  "login.wrong": "Falsche PIN."
 }
