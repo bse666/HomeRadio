@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openDb } from '../src/db.js';
-import { Scanner, normalizeGenre } from '../src/scanner.js';
+import { Scanner, normalizeGenre, clean } from '../src/scanner.js';
+import { fsPath, isRawPath } from '../src/paths.js';
 import { writeMp3, tmpDir, PNG_1PX } from './helpers.js';
 
 function setup() {
@@ -117,4 +118,48 @@ test('changing the folder-genre setting re-reads unchanged files', async () => {
   assert.equal(s.updated, 1);
   assert.equal(db.prepare('SELECT genre FROM tracks').get().genre, 'Funk');
   assert.equal((await new Scanner(db, { musicDir, coverDir }).scan()).updated, 0, 'only once');
+});
+
+test('file and folder names that are not UTF-8 (Latin-1) are scanned and stay readable', async () => {
+  const { musicDir, db, scanner } = setup();
+  const dir = Buffer.concat([Buffer.from(musicDir + '/'), Buffer.from('Gr\xf6\xdfe', 'latin1')]);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = Buffer.concat([dir, Buffer.from('/M\xfcller.mp3', 'latin1')]);
+  writeMp3(file, { artist: 'Band' });
+  await scanner.scan();
+  const row = db.prepare('SELECT path, title, album_id FROM tracks').get();
+  assert.ok(isRawPath(row.path), 'stored as raw bytes');
+  assert.ok(fsPath(row.path).equals(file), 'the bytes lead back to the file');
+  assert.equal(row.title, 'Müller', 'title from the Latin-1 name');
+  assert.equal(db.prepare('SELECT title FROM albums WHERE id = ?').get(row.album_id).title, 'Größe');
+  const again = await scanner.scan();
+  assert.deepEqual([again.added, again.updated, again.errors], [0, 0, 0]);
+});
+
+test('an unreadable file is logged once and skipped until it changes', async () => {
+  const { musicDir, db } = setup();
+  const logs = [];
+  const scanner = new Scanner(db, { musicDir, coverDir: path.join(musicDir, '..', 'c'), log: (m) => logs.push(m) });
+  fs.mkdirSync(musicDir, { recursive: true });
+  const broken = path.join(musicDir, 'broken.flac');
+  fs.writeFileSync(broken, 'not really flac');
+  let s = await scanner.scan();
+  assert.equal(s.errors, 1);
+  assert.equal(logs.filter((l) => l.startsWith('Skipping')).length, 1);
+  s = await scanner.scan();
+  assert.deepEqual([s.errors, s.skipped], [0, 1], 'not read again');
+  assert.equal(logs.filter((l) => l.startsWith('Skipping')).length, 1, 'not logged again');
+  fs.writeFileSync(broken, 'still not flac, but changed');
+  s = await scanner.scan();
+  assert.equal(s.errors, 1, 'read again after a change');
+  fs.rmSync(broken);
+  await scanner.scan();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scan_errors').get().n, 0, 'forgotten once gone');
+});
+
+test('tag text read with the wrong charset is repaired', () => {
+  assert.equal(clean('MÃ¼ller'), 'Müller');
+  assert.equal(clean('GrÃ¶ÃŸe'), 'Größe');
+  assert.equal(clean('Müller'), 'Müller', 'correct text stays');
+  assert.equal(clean('Â'), 'Â', 'no valid UTF-8 inside: unchanged');
 });

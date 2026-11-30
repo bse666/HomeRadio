@@ -41,7 +41,7 @@ export function writeMp3(file, tags = {}, { cover } = {}) {
   const mpegFrame = Buffer.alloc(417);
   mpegFrame.set([0xff, 0xfb, 0x90, 0x00]);
   const audio = Buffer.concat(Array(40).fill(mpegFrame));
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (typeof file === 'string') fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, Buffer.concat([header, body, audio]));
 }
 

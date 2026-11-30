@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS stations (
   added_at INTEGER NOT NULL
 );
 
+-- files the scanner could not read: skipped until they change, so a broken file costs nothing per scan
+CREATE TABLE IF NOT EXISTS scan_errors (
+  path  TEXT PRIMARY KEY,
+  mtime REAL,
+  size  INTEGER,
+  error TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
