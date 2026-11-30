@@ -48,6 +48,25 @@ jobs:
           curl -fs http://localhost:8420/api/version | grep -q '"0.0.0-ci"'
           docker exec hr ffmpeg -version | head -1
           docker logs hr
+      # AirPlay: OwnTone has to start with the config from the compose file and answer HomeRadio
+      - name: OwnTone starts with the compose config and HomeRadio reaches it
+        run: |
+          # exactly as on TrueNAS: the owntone service from the compose file, with its named volumes
+          docker compose -f docker-compose.truenas.yml up -d owntone
+          for i in $(seq 1 60); do
+            curl -fs http://127.0.0.1:3689/api/outputs && break
+            sleep 2
+          done
+          docker exec homeradio-owntone sh -c 'id owntone; ls -la /var/cache/owntone /srv/media; cat /etc/owntone/owntone.conf' || true
+          curl -fs http://127.0.0.1:3689/api/outputs
+          docker run -d --name hr2 -p 8421:8420 --add-host host.docker.internal:host-gateway \
+            -e HOMERADIO_OWNTONE_URL=http://host.docker.internal:3689 homeradio:ci
+          for i in $(seq 1 30); do curl -fs http://localhost:8421/api/health && break; sleep 1; done
+          curl -fs http://localhost:8421/api/airplay | tee airplay.json
+          jq -e '.available == true and .error == null' airplay.json
+      - name: OwnTone logs
+        if: always()
+        run: docker logs homeradio-owntone 2>&1 | tail -60 || true
 
   image:
     needs: test

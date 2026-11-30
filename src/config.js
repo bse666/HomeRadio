@@ -24,6 +24,9 @@ export function loadConfig(env = process.env) {
     // Background audio analysis for smoother transitions (needs ffmpeg)
     analysis: !/^(0|false|no|off)$/i.test(env.HOMERADIO_ANALYSIS || ''),
     ffmpeg: env.HOMERADIO_FFMPEG || 'ffmpeg',
+    // AirPlay zone: OwnTone's address (empty = off) and the address OwnTone uses to fetch our stream
+    owntoneUrl: env.HOMERADIO_OWNTONE_URL || '',
+    airplayStreamBase: env.HOMERADIO_AIRPLAY_STREAM_BASE || `http://127.0.0.1:${Number(env.HOMERADIO_PORT || DEFAULT_PORT)}`,
     scanIntervalMin: Number(env.HOMERADIO_SCAN_INTERVAL_MINUTES ?? 60),
   };
 }

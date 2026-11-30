@@ -8,6 +8,8 @@ export const COOKIE = 'homeradio_dj';
 const PUBLIC_API = [
   /^\/api\/health$/,
   /^\/api\/version$/,
+  // OwnTone fetches the zone stream; the random token in the path is the protection
+  /^\/api\/airplay\/stream\/[0-9a-f]+\.mp3$/,
   /^\/api\/config$/,
   /^\/api\/login$/,
   /^\/api\/guest\//,

@@ -43,7 +43,7 @@ const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : 
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
 export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion(),
-  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }) }) {
+  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -53,7 +53,7 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
     ['GET', /^\/api\/version$/, (req, res) => json(res, 200, { version })],
 
-    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req) })],
+    ['GET', /^\/api\/config$/, (req, res) => json(res, 200, { language, pin: auth.enabled, dj: auth.allowed(req), airplay: !!airplay?.available })],
     ['POST', /^\/api\/login$/, async (req, res) => {
       const b = await readJson(req, 1024);
       if (!auth.check(b.pin)) {
@@ -164,6 +164,36 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
       res.on('close', s.close);
       s.body.on('error', () => res.destroy());
       s.body.pipe(res);
+    }],
+
+    // ----- AirPlay zone (server plays, OwnTone sends to the speakers) -----
+    ['GET', /^\/api\/airplay$/, async (req, res) => {
+      if (!airplay?.available) return json(res, 200, { available: false, active: false, speakers: [] });
+      let speakers = [];
+      let error = null;
+      try { speakers = await airplay.owntone.outputs(); } catch (e) { error = e.message; }
+      json(res, 200, { ...airplay.state(), speakers, error });
+    }],
+    ['POST', /^\/api\/airplay\/(start|stop|play|pause)$/, async (req, res, url, [, action]) => {
+      if (!airplay?.available) return json(res, 503, { error: 'AirPlay is not set up' });
+      json(res, 200, await airplay[action]());
+    }],
+    ['PUT', /^\/api\/airplay\/settings$/, async (req, res) => {
+      if (!airplay) return json(res, 503, { error: 'AirPlay is not set up' });
+      const b = await readJson(req, 1024);
+      const s = airplay.setCrossfade(b.crossfade);
+      db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('airplay', JSON.stringify(s));
+      json(res, 200, airplay.state());
+    }],
+    ['PUT', /^\/api\/airplay\/speakers\/([\w.:-]+)$/, async (req, res, url, [, id]) => {
+      if (!airplay?.available) return json(res, 503, { error: 'AirPlay is not set up' });
+      const b = await readJson(req, 1024);
+      await airplay.owntone.setOutput(id, { selected: b.selected, volume: b.volume, pin: b.pin });
+      json(res, 200, { speakers: await airplay.owntone.outputs() });
+    }],
+    ['GET', /^\/api\/airplay\/stream\/([0-9a-f]+)\.mp3$/, (req, res, url, [, token]) => {
+      if (!airplay || token !== airplay.token) return json(res, 404, { error: 'Not found' });
+      airplay.addClient(res);
     }],
 
     ['PUT', /^\/api\/queue\/auto$/, async (req, res) => json(res, 200, queue.setAuto(await readJson(req)))],
