@@ -53,6 +53,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `OWNTONE_DIAG` | `0` | Nur Compose, Dienst `owntone`: `1` = nach einem Startfehler weiterlaufen, damit das Log sichtbar bleibt |
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
+| `HOMERADIO_ANALYSIS_LOAD` | `50` | Anteil der Zeit (%), den die Analyse arbeiten darf; dazwischen ruht sie (ffmpeg mit einem Thread, `nice 19`) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 | `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
 
@@ -151,6 +152,12 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
     23-ms-Frame. Daraus: Stille am Rand (−50 dB), Lautheit (RMS, noch nicht EBU R128), Energie der ersten
     und letzten 15 s, Tempo per Onset-Autokorrelation (Tags `TBPM` haben Vorrang).
   - Abschaltbar mit `HOMERADIO_ANALYSIS=false`; ohne ffmpeg läuft alles wie vorher.
+  - Gedrosselt (v0.7.3, Sven sah 223 % CPU beim ersten Durchlauf): nach jeder Datei Pause, sodass sie
+    höchstens `HOMERADIO_ANALYSIS_LOAD` % der Zeit arbeitet; Fortschritt minütlich im Log.
+- Dateinamen, die kein UTF-8 sind (Latin-1 von alten Windows-/Samba-Kopien), werden seit v0.7.3 gefunden und
+  gespielt: Pfad als `raw:`+Base64 der Bytes (`src/paths.js`), ffmpeg liest sie über stdin. Tags mit
+  falschem Zeichensatz („MÃ¼ller“) werden repariert. Nicht lesbare Dateien stehen in `scan_errors` und
+  werden erst nach einer Änderung wieder gelesen (vorher bei jedem Scan erneut).
   - Tonart: zuerst aus Tags (`TKEY`/`initialkey`, z. B. von Mixed In Key, Rekordbox), Erkennung im Server später
 - [x] Bewertung „passt der Übergang A → B“ (0–1) in `src/transitions.js`:
   - Tempo: Abstand in %, halbes/doppeltes Tempo zählt als passend (±6 % ideal)

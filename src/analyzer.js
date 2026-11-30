@@ -2,6 +2,7 @@
 // time at low priority, and never touches playback. ffmpeg decodes each file to mono PCM; we
 // only keep the energy of short frames, so memory stays small even for hour-long mixes.
 import { spawn } from 'node:child_process';
+import { ffmpegInput } from './paths.js';
 
 export const ANALYSIS_VERSION = 1;
 export const SAMPLE_RATE = 11025;
@@ -110,9 +111,18 @@ export function summarize(energy) {
 /** Decodes a file with ffmpeg and summarizes it. */
 export function analyzeFile(file, { ffmpeg = 'ffmpeg', nice = true } = {}) {
   return new Promise((resolve, reject) => {
-    const args = ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'f32le', 'pipe:1'];
+    const src = ffmpegInput(file);
+    // one decoding thread at low priority: the analysis must not load the server
+    const args = ['-hide_banner', ...(src.stream ? [] : ['-nostdin']), '-v', 'error', '-threads', '1', '-i', src.arg,
+      '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'f32le', 'pipe:1'];
     const [cmd, cmdArgs] = nice && process.platform !== 'win32' ? ['nice', ['-n', '19', ffmpeg, ...args]] : [ffmpeg, args];
-    const child = spawn(cmd, cmdArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, cmdArgs, { stdio: [src.stream ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    if (src.stream) {
+      const input = src.stream();
+      child.stdin.on('error', () => {});
+      input.on('error', (e) => { child.kill(); reject(e); });
+      input.pipe(child.stdin);
+    }
     const frames = new FrameEnergy();
     let stderr = '';
     child.stdout.on('data', (c) => frames.push(c));
@@ -135,7 +145,15 @@ export function ffmpegAvailable(ffmpeg = 'ffmpeg') {
 
 /** Works through tracks without (current) analysis, one at a time. */
 export class Analyzer {
-  constructor(db, { ffmpeg = 'ffmpeg', enabled = true, log = () => {}, analyze = analyzeFile } = {}) {
+  /**
+   * load: share of the time the analysis may work (0.05..1). After each file it rests so long that
+   * on average it is busy only this share, e.g. 0.5 = as long as the file took.
+   */
+  constructor(db, { ffmpeg = 'ffmpeg', enabled = true, log = () => {}, analyze = analyzeFile, load = 0.5,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now() } = {}) {
+    this.load = Math.max(0.05, Math.min(1, Number(load) || 0.5));
+    this.sleep = sleep;
+    this.now = now;
     this.db = db;
     this.ffmpeg = ffmpeg;
     this.enabled = enabled;
@@ -179,10 +197,13 @@ export class Analyzer {
         loudness_db = excluded.loudness_db, intro_db = excluded.intro_db, outro_db = excluded.outro_db,
         bpm = excluded.bpm, error = excluded.error`);
     const mtimeOf = this.db.prepare('SELECT mtime FROM tracks WHERE id = ?');
+    let lastLog = this.now();
+    if (this.status.total > this.status.done) this.log(`Analysing ${this.status.total - this.status.done} files at up to ${Math.round(this.load * 100)} % of one core`);
     try {
       for (const t of this.pending()) {
         const row = mtimeOf.get(t.id);
         if (!row) continue; // removed by a rescan meanwhile
+        const started = this.now();
         try {
           const r = await this.analyze(t.path, { ffmpeg: this.ffmpeg });
           save.run(t.id, ANALYSIS_VERSION, row.mtime, r.duration, r.startSec, r.endSec, r.loudnessDb, r.introDb, r.outroDb, r.bpm, null);
@@ -191,6 +212,11 @@ export class Analyzer {
           save.run(t.id, ANALYSIS_VERSION, row.mtime, null, null, null, null, null, null, null, String(err.message).slice(0, 300));
         }
         this.status.done++;
+        if (this.now() - lastLog > 60_000) {
+          lastLog = this.now();
+          this.log(`Analysing: ${this.status.done}/${this.status.total} (${this.status.errors} errors)`);
+        }
+        if (this.load < 1) await this.sleep((this.now() - started) * (1 / this.load - 1));
       }
     } finally {
       this.status.running = false;

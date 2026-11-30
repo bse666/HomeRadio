@@ -13,7 +13,7 @@ services:
   homeradio:
     # Feste Version: für ein Update hier die neue Nummer eintragen (Releases auf GitHub).
     # "latest" folgt immer dem neuesten Stand von main.
-    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.7.2}
+    image: ghcr.io/bse666/homeradio:${HOMERADIO_TAG:-v0.7.3}
     container_name: homeradio
     pull_policy: always
     restart: unless-stopped
@@ -36,6 +36,8 @@ services:
       HOMERADIO_FOLDER_GENRE: ${HOMERADIO_FOLDER_GENRE:-true}
       # Audio-Analyse für passende Übergänge (läuft im Hintergrund nach dem Scan); false = aus
       HOMERADIO_ANALYSIS: ${HOMERADIO_ANALYSIS:-true}
+      # Anteil der Zeit in %, den die Analyse arbeiten darf (schont die CPU beim ersten Durchlauf)
+      HOMERADIO_ANALYSIS_LOAD: ${HOMERADIO_ANALYSIS_LOAD:-50}
       # Minuten zwischen automatischen Scans der Musik, 0 = nur beim Start
       HOMERADIO_SCAN_INTERVAL_MINUTES: ${HOMERADIO_SCAN_INTERVAL_MINUTES:-60}
       # AirPlay vom Server (HomePods) über den Dienst "owntone" unten. Leer = aus.

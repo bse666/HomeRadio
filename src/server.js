@@ -60,7 +60,7 @@ export function main() {
   const config = loadConfig();
   const db = openDb(config.dbFile);
   const scanner = new Scanner(db, { ...config, log: (m) => console.log(`[scan] ${m}`) });
-  const analyzer = new Analyzer(db, { ffmpeg: config.ffmpeg, enabled: config.analysis, log: (m) => console.log(`[analysis] ${m}`) });
+  const analyzer = new Analyzer(db, { ffmpeg: config.ffmpeg, enabled: config.analysis, load: config.analysisLoad, log: (m) => console.log(`[analysis] ${m}`) });
   const addresses = new AddressBook(config.settingsFile, config.baseUrl);
   const queue = new PlayQueue(db);
   const radio = new Radio(db, { userAgent: `HomeRadio/${appVersion()}` });

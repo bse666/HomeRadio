@@ -23,6 +23,8 @@ export function loadConfig(env = process.env) {
     folderGenre: !/^(0|false|no|off)$/i.test(env.HOMERADIO_FOLDER_GENRE || ''),
     // Background audio analysis for smoother transitions (needs ffmpeg)
     analysis: !/^(0|false|no|off)$/i.test(env.HOMERADIO_ANALYSIS || ''),
+    // share of time the analysis may work, in percent (it rests in between)
+    analysisLoad: Math.max(5, Math.min(100, Number(env.HOMERADIO_ANALYSIS_LOAD) || 50)) / 100,
     ffmpeg: env.HOMERADIO_FFMPEG || 'ffmpeg',
     // AirPlay zone: OwnTone's address (empty = off) and the address OwnTone uses to fetch our stream
     owntoneUrl: env.HOMERADIO_OWNTONE_URL || '',

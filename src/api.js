@@ -7,6 +7,7 @@ import { DjAuth } from './auth.js';
 import { appVersion } from './version.js';
 import { Radio } from './radio.js';
 import { LibrarySearch } from './search.js';
+import { fsPath } from './paths.js';
 const ALBUM_COLS = `a.id, a.title, a.artist, a.year, (a.cover IS NOT NULL) AS hasCover, COUNT(t.id) AS trackCount`;
 const NOCASE = 'COLLATE NOCASE';
 
@@ -313,7 +314,7 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['GET', /^\/api\/tracks\/(\d+)\/stream$/, (req, res, url, [, id]) => {
       const row = db.prepare('SELECT path, mime FROM tracks WHERE id = ?').get(id);
       if (!row) return json(res, 404, { error: 'Track not found' });
-      sendFile(req, res, row.path, { type: row.mime || 'application/octet-stream', cache: 'private, max-age=3600' });
+      sendFile(req, res, fsPath(row.path), { type: row.mime || 'application/octet-stream', cache: 'private, max-age=3600' });
     }],
   ];
 

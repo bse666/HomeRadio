@@ -106,6 +106,18 @@ test('scanner keeps BPM and key tags; analyzer stores results and skips unchange
   await analyzer.run();
   assert.equal(calls, 1, 'nothing to do the second time');
 
+  // throttled: after a file that took 800 ms it rests as long (load 0.5), so it is busy at most half the time
+  writeMp3(path.join(musicDir, 'b.mp3'), { title: 'B' });
+  await new Scanner(db, { musicDir, coverDir: path.join(root, 'covers') }).scan();
+  let clock = 0;
+  const rests = [];
+  const slow = new Analyzer(db, {
+    load: 0.5, now: () => clock, sleep: async (ms) => { rests.push(ms); clock += ms; },
+    analyze: async () => { clock += 800; return { duration: 1, startSec: 0, endSec: 1, loudnessDb: -20, introDb: -21, outroDb: -19, bpm: 90 }; },
+  });
+  await slow.run();
+  assert.deepEqual(rests, [800]);
+
   const failing = new Analyzer(openDb(':memory:'), { analyze: async () => { throw new Error('broken'); } });
   s = await failing.run();
   assert.equal(s.errors, 0, 'empty library');

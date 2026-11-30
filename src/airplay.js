@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import crypto from 'node:crypto';
+import { ffmpegInput, isRawPath } from './paths.js';
 
 export const RATE = 44100;
 export const CHANNELS = 2;
@@ -19,10 +20,19 @@ const alignFrame = (n) => n - (n % FRAME);
 
 /** Default decoder: ffmpeg turns a file (or a station stream on stdin) into PCM. */
 export function ffmpegDecode({ file, input, startSec = 0, durationSec = 0, ffmpeg = 'ffmpeg' }) {
+  // a file name that is not UTF-8 cannot be passed as an argument: feed the file through stdin
+  // and cut it after decoding
+  let seekAfter = false;
+  if (file && isRawPath(file)) {
+    input = ffmpegInput(file).stream();
+    file = null;
+    seekAfter = true;
+  }
   const args = ['-hide_banner', '-nostdin', '-v', 'error'];
   if (file && startSec > 0) args.push('-ss', String(startSec));
   args.push('-i', file || 'pipe:0');
-  if (file && durationSec > 0) args.push('-t', String(durationSec));
+  if (seekAfter && startSec > 0) args.push('-ss', String(startSec));
+  if ((file || seekAfter) && durationSec > 0) args.push('-t', String(durationSec));
   args.push('-vn', '-f', 's16le', '-ac', String(CHANNELS), '-ar', String(RATE), 'pipe:1');
   const child = spawn(ffmpeg, args.map((a, i) => (a === '-nostdin' && !file ? null : a)).filter(Boolean), { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'] });
   if (input) {
