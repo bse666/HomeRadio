@@ -120,6 +120,8 @@ const player = {
   get isOutput() { return localStorage.getItem(OUTPUT_KEY) === '1'; },
   set isOutput(v) { localStorage.setItem(OUTPUT_KEY, v ? '1' : '0'); },
   get current() { return queue.state?.current ?? null; },
+  /** A live station playing instead of the queue, or null. */
+  get radio() { return queue.state?.radio ?? null; },
   get playing() { return !this.el.paused; },
 
   /** Called on every queue change: follow the server's current item. */
@@ -127,6 +129,12 @@ const player = {
     const cur = this.current;
     this.render();
     if (!this.isOutput) return;
+    const radio = this.radio;
+    if (radio) {
+      if (this.loadedItem !== `radio:${radio.id}`) this.loadRadio(radio, this.autoplay || this.playing);
+      this.autoplay = false;
+      return;
+    }
     if (!cur) {
       if (this.loadedItem) { this.stopAll(); this.loadedItem = null; }
       return;
@@ -148,6 +156,19 @@ const player = {
     this.cancelFade();
     for (const el of elements) { el.pause(); el.removeAttribute('src'); el.load(); }
     this.next_ = null;
+  },
+
+  /** Plays a live station through the server's proxy. No preloading or fading for live streams. */
+  loadRadio(radio, autoplay) {
+    this.cancelFade();
+    this.dropPreload();
+    for (const el of elements) if (el !== this.el) { el.pause(); el.removeAttribute('src'); }
+    const el = this.el;
+    el.volume = deviceVolume();
+    this.loadedItem = `radio:${radio.id}`;
+    el.src = `/api/radio/${radio.id}/stream?t=${Date.now()}`; // fresh connection, never cached audio
+    if (autoplay) el.play().catch(() => {});
+    this.updateMediaSession();
   },
 
   load(item, autoplay) {
@@ -262,12 +283,18 @@ const player = {
   },
 
   toggle() {
-    if (!this.current) return;
+    if (!this.current && !this.radio) return;
     if (!this.isOutput) {
       this.isOutput = true;
       this.loadedItem = null;
       this.autoplay = true;
       this.sync();
+      return;
+    }
+    if (this.radio) {
+      // live: resume with a fresh stream instead of the stale buffer
+      if (this.el.paused || this.loadedItem !== `radio:${this.radio.id}`) this.loadRadio(this.radio, true);
+      else this.el.pause();
       return;
     }
     if (this.loadedItem !== this.current.id) this.load(this.current, true);
@@ -282,20 +309,55 @@ const player = {
     try { await promise; } catch (e) { console.warn(e); }
   },
 
+  /** Reconnects a dropped station a few times, with growing pauses. */
+  retryRadio() {
+    const radio = this.radio;
+    if (!radio || !this.isOutput) return;
+    this.radioRetries = (this.radioRetries || 0) + 1;
+    if (this.radioRetries > 5) { this.radioRetries = 0; return; }
+    setTimeout(() => {
+      if (this.radio?.id === radio.id) this.loadRadio(radio, true);
+    }, 1000 * 2 ** this.radioRetries);
+  },
+
+  /** Leaves the station; the queue continues where it was. */
+  stopRadio() {
+    this.autoplay = this.playing;
+    return api('/radio/stop', { method: 'POST' }).then(setState);
+  },
+
   next() {
+    if (this.radio) { this.stopRadio(); return; }
     if (!this.current) return;
     if (this.isOutput && this.playing && this.startNext(0)) return;
     queue.next(this.current.id);
   },
   prev() {
+    if (this.radio) { this.stopRadio(); return; }
     if (this.isOutput && this.el.currentTime > 4) { this.el.currentTime = 0; return; }
     queue.prev(this.current?.id ?? null);
   },
 
   render() {
     const item = this.current;
-    playerEl.hidden = !item;
-    document.body.classList.toggle('has-player', !!item);
+    const radio = this.radio;
+    playerEl.hidden = !item && !radio;
+    playerEl.classList.toggle('live', !!radio);
+    document.body.classList.toggle('has-player', !!(item || radio));
+    $('#np-remote').hidden = this.isOutput;
+    $('#vol').hidden = !canSetVolume || !this.isOutput;
+    if (radio) {
+      $('#np-title').textContent = radio.title || radio.name;
+      $('#np-artist').textContent = radio.title ? radio.name : tText('radio.live');
+      $('#np-time').textContent = tText('radio.liveBadge');
+      const img = $('#np-cover');
+      img.onerror = () => { img.onerror = null; img.src = '/icons/icon-192.png'; };
+      img.src = radio.favicon || '/icons/icon-192.png';
+      img.style.visibility = '';
+      document.title = `${radio.title || radio.name} – HomeRadio`;
+      this.updateMediaSession();
+      return;
+    }
     if (!item) { document.title = 'HomeRadio'; return; }
     const tr = item.track;
     $('#np-title').textContent = tr.title;
@@ -303,13 +365,21 @@ const player = {
     $('#np-remote').hidden = this.isOutput;
     $('#vol').hidden = !canSetVolume || !this.isOutput;
     const img = $('#np-cover');
+    img.onerror = null;
     if (tr.hasCover) { img.src = coverUrl(tr.albumId); img.style.visibility = ''; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
     document.title = `${tr.title} – HomeRadio`;
     this.updateMediaSession();
   },
 
   updateMediaSession() {
-    if (!('mediaSession' in navigator) || !this.current) return;
+    if (!('mediaSession' in navigator)) return;
+    const radio = this.radio;
+    if (radio) {
+      const artwork = [{ src: new URL(radio.favicon || '/icons/icon-512.png', location.href).href, sizes: '512x512' }];
+      navigator.mediaSession.metadata = new MediaMetadata({ title: radio.title || radio.name, artist: radio.title ? radio.name : tText('radio.live'), album: '', artwork });
+      return;
+    }
+    if (!this.current) return;
     const tr = this.current.track;
     const artwork = tr.hasCover
       ? [{ src: new URL(coverUrl(tr.albumId), location.href).href, sizes: '512x512' }]
@@ -381,6 +451,7 @@ for (const el of elements) {
   const isActive = () => el === player.el;
   el.addEventListener('timeupdate', () => {
     if (!isActive()) return;
+    if (player.radio) return; // live: no position, no fading, no trimming
     if (!seeking && Number.isFinite(el.duration) && el.duration > 0) seek.value = Math.round((el.currentTime / el.duration) * 1000);
     $('#np-time').textContent = `${fmtTime(el.currentTime)} / ${fmtTime(el.duration)}`;
     player.maybeCrossfade();
@@ -394,16 +465,19 @@ for (const el of elements) {
     }
   });
   el.addEventListener('play', () => { if (isActive()) setPlaying(true); });
+  el.addEventListener('playing', () => { if (isActive() && player.radio) player.radioRetries = 0; });
   el.addEventListener('pause', () => { if (isActive()) setPlaying(false); });
   el.addEventListener('loadedmetadata', () => { if (isActive()) player.updatePosition(); });
   el.addEventListener('ended', () => {
     if (!isActive()) return;
+    if (player.radio) { player.retryRadio(); return; } // the station dropped the connection
     localStorage.removeItem(POS_KEY);
     player.advance();
   });
   el.addEventListener('error', () => {
     if (!el.getAttribute('src')) return;
     if (!isActive()) { player.dropPreload(); return; } // a broken next file: load it normally later
+    if (player.radio) { player.retryRadio(); return; }
     // skip broken files instead of getting stuck
     if (player.isOutput && player.current) setTimeout(() => { player.autoplay = true; player.next(); }, 800);
   });
@@ -500,6 +574,105 @@ function bindCommon() {
     }, 1500);
   }));
   $$('[data-station]', view).forEach((b) => b.addEventListener('click', () => startStation(b.dataset.station || null)));
+}
+
+// ---------- internet radio ----------
+const radioSearch = { q: '', results: null, error: '' };
+
+const stationLogo = (s) => s.favicon
+  ? `<img class="art station-logo" src="${esc(s.favicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(initials(s.name))}" data-style="${esc(hueBg(s.name))}">`
+  : `<div class="art ph" style="${hueBg(s.name)}" aria-hidden="true">${esc(initials(s.name))}</div>`;
+
+const stationMeta = (s) => [s.country, s.codec && `${s.codec}${s.bitrate ? ` ${s.bitrate} kbit/s` : ''}`, s.tags?.split(',').slice(0, 3).join(', ')].filter(Boolean).map(esc).join(' · ');
+
+function radioHtml(stations) {
+  const playing = player.radio?.id;
+  const saved = stations.length
+    ? `<div class="grid">${stations.map((s) => `
+      <div class="card station${playing === s.id ? ' current' : ''}">
+        <button class="station-play" data-radio-play="${s.id}" aria-label="${esc(tText('radio.play', { name: s.name }))}">
+          ${stationLogo(s)}
+          <div class="t1">${esc(s.name)}</div>
+          <div class="t2">${stationMeta(s) || '&nbsp;'}</div>
+        </button>
+        ${iconBtn('remove', 'radio.remove', `data-radio-del="${s.id}"`)}
+      </div>`).join('')}</div>`
+    : `<p class="muted">${t('radio.none')}</p>`;
+  const results = radioSearch.results;
+  const savedUuids = new Set(stations.map((s) => s.uuid).filter(Boolean));
+  return `
+    <h1>${t('nav.radio')}</h1>
+    ${saved}
+    <h2>${t('radio.find')}</h2>
+    <p class="muted">${t('radio.findHint')}</p>
+    <form class="field" id="radio-search">
+      <input type="search" id="radio-q" value="${esc(radioSearch.q)}" placeholder="${esc(tText('radio.searchPlaceholder'))}" aria-label="${esc(tText('radio.find'))}">
+      <button class="btn primary" type="submit">${t('radio.search')}</button>
+    </form>
+    ${radioSearch.error ? `<p class="warn">${esc(radioSearch.error)}</p>` : ''}
+    ${results ? (results.length ? `<ul class="list">${results.map((s, i) => `
+      <li class="track">
+        <button class="row" data-result-play="${i}">
+          ${stationLogo({ ...s, favicon: s.favicon }).replace('class="art', 'class="thumb art')}
+          <span class="main"><div>${esc(s.name)}</div><div class="sub">${stationMeta(s)}</div></span>
+        </button>
+        <span class="row-actions">${savedUuids.has(s.uuid) ? iconBtn('ok', 'radio.saved', 'disabled') : iconBtn('add', 'radio.add', `data-result-add="${i}"`)}</span>
+      </li>`).join('')}</ul>` : `<p class="muted">${t('radio.noResults')}</p>`) : ''}
+    <details class="radio-manual">
+      <summary>${t('radio.manual')}</summary>
+      <form id="radio-add" class="stack">
+        <input type="text" id="radio-name" required placeholder="${esc(tText('radio.name'))}" aria-label="${esc(tText('radio.name'))}">
+        <input type="url" id="radio-url" required inputmode="url" placeholder="https://… (.mp3, .aac, .pls, .m3u)" aria-label="${esc(tText('radio.url'))}">
+        <button class="btn primary" type="submit">${t('radio.add')}</button>
+        <p id="radio-add-msg" class="warn" hidden></p>
+      </form>
+    </details>`;
+}
+
+function bindRadio() {
+  $$('img.station-logo', view).forEach((img) => img.addEventListener('error', () => {
+    const ph = document.createElement('div');
+    ph.className = `${img.className.replace('station-logo', '')} ph`;
+    ph.style.cssText = img.dataset.style; // dark gradient, so the white initials stay readable
+    ph.setAttribute('aria-hidden', 'true');
+    ph.textContent = img.dataset.fallback;
+    img.replaceWith(ph);
+  }));
+  const playStation = (id) => player.start(api(`/radio/${id}/play`, { method: 'POST' }).then(setState));
+  $$('[data-radio-play]', view).forEach((b) => b.addEventListener('click', () => playStation(b.dataset.radioPlay).then(route)));
+  $$('[data-radio-del]', view).forEach((b) => b.addEventListener('click', async () => {
+    await api(`/radio/${b.dataset.radioDel}`, { method: 'DELETE' });
+    route();
+  }));
+  const addResult = (i) => api('/radio', { method: 'POST', body: radioSearch.results[i] });
+  $$('[data-result-add]', view).forEach((b) => b.addEventListener('click', async () => { await addResult(Number(b.dataset.resultAdd)); route(); }));
+  $$('[data-result-play]', view).forEach((b) => b.addEventListener('click', async () => {
+    const s = await addResult(Number(b.dataset.resultPlay));
+    await playStation(s.id);
+    route();
+  }));
+  $('#radio-search').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    radioSearch.q = $('#radio-q').value.trim();
+    radioSearch.error = '';
+    try {
+      radioSearch.results = radioSearch.q ? await api(`/radio/search?q=${enc(radioSearch.q)}`) : null;
+    } catch (err) {
+      radioSearch.results = null;
+      radioSearch.error = tText('radio.catalogueDown');
+    }
+    route();
+  });
+  $('#radio-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/radio', { method: 'POST', body: { name: $('#radio-name').value, url: $('#radio-url').value } });
+      route();
+    } catch (err) {
+      $('#radio-add-msg').hidden = false;
+      $('#radio-add-msg').textContent = err.message;
+    }
+  });
 }
 
 // ---------- views ----------
@@ -602,6 +775,11 @@ const views = {
         ${r.tracks.length ? `<h2>${t('nav.tracks')}</h2>${trackRows(r.tracks, { thumbs: true })}` : ''}`,
       tracks: r.tracks,
     };
+  },
+
+  async radio() {
+    const stations = await api('/radio');
+    return { html: radioHtml(stations), after: bindRadio };
   },
 
   async dj() {

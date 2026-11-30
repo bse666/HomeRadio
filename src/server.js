@@ -15,9 +15,9 @@ const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 export function createServer({
   db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de',
-  auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR,
+  auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR, radio,
 }) {
-  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth });
+  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth, ...(radio ? { radio } : {}) });
   return http.createServer((req, res) => {
     let url;
     try {

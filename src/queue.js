@@ -36,6 +36,9 @@ export class PlayQueue extends EventEmitter {
     this.version = 0;
     this.autoSettings = normalizeAutoSettings(this.#kvGet('auto'));
     this.party = normalizeParty(this.#kvGet('party'));
+    // a live station playing instead of the queue: { id, name, favicon, title }; the queue waits meanwhile
+    const radio = this.#kvGet('radio');
+    this.radio = radio?.id ? { ...radio, title: null } : null;
   }
 
   #kvGet(key) {
@@ -87,6 +90,12 @@ export class PlayQueue extends EventEmitter {
       (SELECT id FROM queue_items WHERE status = 'played' ORDER BY position DESC LIMIT 50)`).run();
   }
 
+  #leaveRadio() {
+    if (!this.radio) return;
+    this.radio = null;
+    this.#kvSet('radio', {});
+  }
+
   #changed() {
     this.version++;
     this.emit('change', this.version);
@@ -133,6 +142,7 @@ export class PlayQueue extends EventEmitter {
       this.#writeOrder(ids.slice(1));
       this.refill();
     });
+    this.#leaveRadio();
     this.#changed();
   }
 
@@ -200,6 +210,7 @@ export class PlayQueue extends EventEmitter {
     const cur = this.#current();
     if (from != null && cur && cur.id !== Number(from)) return false;
     this.#tx(() => this.#advance());
+    this.#leaveRadio();
     this.#changed();
     return true;
   }
@@ -218,6 +229,7 @@ export class PlayQueue extends EventEmitter {
       this.db.prepare("UPDATE queue_items SET status = 'current' WHERE id = ?").run(last.id);
       this.#writeOrder(order);
     });
+    this.#leaveRadio();
     this.#changed();
     return true;
   }
@@ -230,6 +242,30 @@ export class PlayQueue extends EventEmitter {
       this.#makeCurrent(item.id);
       this.refill();
     });
+    this.#leaveRadio();
+    this.#changed();
+  }
+
+  // ---------- radio ----------
+
+  /** Plays a station on the output device; the queue keeps its place and resumes afterwards. */
+  playRadio(station) {
+    this.radio = { id: station.id, name: station.name, favicon: station.favicon ?? null, title: null };
+    this.#kvSet('radio', { id: station.id, name: station.name, favicon: station.favicon ?? null });
+    this.#changed();
+  }
+
+  stopRadio() {
+    if (!this.radio) return false;
+    this.#leaveRadio();
+    this.#changed();
+    return true;
+  }
+
+  /** Now-playing text from the station's ICY metadata. */
+  setRadioTitle(stationId, title) {
+    if (!this.radio || this.radio.id !== stationId || this.radio.title === title) return;
+    this.radio = { ...this.radio, title: title || null };
     this.#changed();
   }
 
@@ -312,6 +348,7 @@ export class PlayQueue extends EventEmitter {
       history: this.#withTracks(this.#items('played', 'position DESC').slice(0, 20)),
       auto: this.autoSettings,
       party: this.party,
+      radio: this.radio,
     };
   }
 }
