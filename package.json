@@ -1,0 +1,16 @@
+{
+  "name": "homeradio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted Radio für eigene Musik, Podcasts und Genre-Sender",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "dependencies": {
+    "music-metadata": "^13.0.3"
+  }
+}
