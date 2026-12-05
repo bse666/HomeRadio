@@ -172,14 +172,16 @@ test('party wishes: approval, limits, ordering before auto items', () => {
 
 test('snapshot carries the audible range from a current analysis only', () => {
   const { db, ids } = library({ A: { genre: 'Pop', tracks: 3 } });
-  const save = db.prepare(`INSERT INTO analysis (track_id, version, mtime, start_sec, end_sec, error) VALUES (?, 1, ?, ?, ?, ?)`);
-  save.run(ids.A[0], 0, 1.5, 180.2, null);
-  save.run(ids.A[1], 99, 2, 100, null); // stale: file changed since
-  save.run(ids.A[2], 0, null, null, 'broken');
+  const save = db.prepare(`INSERT INTO analysis (track_id, version, mtime, start_sec, end_sec, bpm, error) VALUES (?, 1, ?, ?, ?, ?, ?)`);
+  save.run(ids.A[0], 0, 1.5, 180.2, 124, null);
+  save.run(ids.A[1], 99, 2, 100, 90, null); // stale: file changed since
+  save.run(ids.A[2], 0, null, null, null, 'broken');
   const q = new PlayQueue(db, { auto: new AutoQueue(db) });
   q.setAuto({ mode: 'off' });
   q.playNow(ids.A, 0);
   const s = q.snapshot();
   assert.deepEqual([s.current.track.startSec, s.current.track.endSec], [1.5, 180.2]);
   assert.deepEqual(s.upcoming.map((i) => [i.track.startSec, i.track.endSec]), [[0, 0], [0, 0]]);
+  assert.equal(s.current.track.bpm, 124);
+  assert.deepEqual(s.upcoming.map((i) => i.track.bpm), [null, null]);
 });

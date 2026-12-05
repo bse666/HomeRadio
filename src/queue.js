@@ -334,12 +334,13 @@ export class PlayQueue extends EventEmitter {
   #withTracks(items) {
     if (!items.length) return [];
     const ids = [...new Set(items.map((i) => i.trackId))];
-    // startSec/endSec: audible part found by the analysis, so players can skip silence at the edges
-    const rows = this.db.prepare(`SELECT ${TRACK_COLS}, an.start_sec AS startSec, an.end_sec AS endSec
+    // startSec/endSec: audible part found by the analysis, so players can skip silence at the edges;
+    // bpm drives the simulated visualizer on devices without an audio signal
+    const rows = this.db.prepare(`SELECT ${TRACK_COLS}, an.start_sec AS startSec, an.end_sec AS endSec, an.bpm AS bpm
       FROM tracks t JOIN albums a ON a.id = t.album_id
       LEFT JOIN analysis an ON an.track_id = t.id AND an.mtime = t.mtime AND an.error IS NULL
       WHERE t.id IN (${ids.map(() => '?').join(',')})`).all(...ids);
-    const byId = new Map(rows.map((r) => [r.id, { ...r, hasCover: !!r.hasCover, startSec: r.startSec ?? 0, endSec: r.endSec ?? 0 }]));
+    const byId = new Map(rows.map((r) => [r.id, { ...r, hasCover: !!r.hasCover, startSec: r.startSec ?? 0, endSec: r.endSec ?? 0, bpm: r.bpm ?? null }]));
     return items.filter((i) => byId.has(i.trackId)).map(({ trackId, status, ...rest }) => ({ ...rest, track: byId.get(trackId) }));
   }
 

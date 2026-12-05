@@ -145,7 +145,14 @@ main { padding: 8px 16px 24px; max-width: 1200px; margin: 0 auto; outline: none;
 .icon-btn.play { background: var(--accent); color: var(--on-accent); }
 .icon-btn.play .i-pause, .player.playing .icon-btn.play .i-play { display: none; }
 .player.playing .icon-btn.play .i-pause { display: block; }
-@media (max-width: 520px) { .np-time { display: none; } }
+@media (max-width: 520px) {
+  .np-time { display: none; }
+  /* phones: slimmer buttons so the title keeps some room */
+  .player-row { gap: 8px; padding: 8px; }
+  .controls { gap: 0; }
+  .controls .icon-btn:not(.play) { width: 38px; }
+  .controls .icon-btn svg { width: 24px; height: 24px; }
+}
 
 /* live radio: no seek bar, a badge instead of the time */
 .player.live .seek { visibility: hidden; }
@@ -312,3 +319,96 @@ body.guest main { max-width: 640px; }
 .filter { width: 100%; box-sizing: border-box; margin: 4px 0 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; }
 .filter::placeholder { color: var(--muted); }
 .chips .chip[hidden] { display: none; }
+
+/* full-screen visualization: always dark, light text only on dark tints and a dimmed blurred cover */
+body.vis-open { overflow: hidden; }
+.vis {
+  position: fixed; inset: 0; z-index: 50; overflow: hidden;
+  background: #07080b; color: #fff;
+  --vis-bg: #10131a; --vis-bg2: #07080b; --vis-accent: #ffb020;
+  --cover: min(72vmin, 560px);
+}
+.vis[hidden] { display: none; }
+.vis.idle { cursor: none; }
+.vis-blur {
+  position: absolute; inset: -12%;
+  background: center / cover no-repeat;
+  filter: blur(48px) saturate(1.35) brightness(.42);
+  transform: scale(1.1);
+}
+.vis-grad {
+  position: absolute; inset: 0; opacity: 0; transition: opacity .6s;
+  background: radial-gradient(120% 90% at 50% 30%, var(--vis-bg), var(--vis-bg2));
+}
+.vis:not([data-mode="cover"]) .vis-grad { opacity: 1; }
+.vis-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vis[data-mode="cover"] .vis-canvas { display: none; }
+
+.vis-stage {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 24px; padding: calc(env(safe-area-inset-top) + 72px) 24px calc(env(safe-area-inset-bottom) + 120px);
+  text-align: center; pointer-events: none;
+}
+.vis-cover {
+  width: var(--cover); height: var(--cover); object-fit: cover; border-radius: 14px;
+  box-shadow: 0 24px 70px rgb(0 0 0 / .55); background: #1a1d23; transition: transform .12s linear;
+}
+.vis-meta { max-width: min(92vw, 720px); min-width: 0; text-shadow: 0 1px 12px rgb(0 0 0 / .6); }
+.vis-kicker { font-size: .8rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #e4e7ec; }
+.vis-title { font-size: clamp(1.4rem, 4.2vmin, 2.6rem); font-weight: 800; line-height: 1.15; margin: 6px 0 4px; overflow-wrap: anywhere; }
+.vis-artist { font: italic 400 clamp(1.05rem, 2.8vmin, 1.6rem) "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; color: #eef1f5; }
+.vis-kicker:empty, .vis-artist:empty { display: none; }
+
+/* bars and wave draw in the lower third: cover and text move up */
+.vis[data-mode="bars"], .vis[data-mode="wave"] { --cover: min(40vmin, 360px); }
+.vis[data-mode="bars"] .vis-stage, .vis[data-mode="wave"] .vis-stage { justify-content: flex-start; padding-bottom: 38vh; }
+/* particles: a round cover in the middle of the ring, text at the bottom */
+.vis[data-mode="particles"] { --cover: min(38vmin, 340px); }
+.vis[data-mode="particles"] .vis-cover { border-radius: 50%; }
+.vis[data-mode="particles"] .vis-meta { position: absolute; left: 0; right: 0; margin: 0 auto; bottom: calc(env(safe-area-inset-bottom) + 112px); }
+@media (min-aspect-ratio: 4/3) {
+  .vis[data-mode="cover"] .vis-stage { flex-direction: row; text-align: left; gap: 48px; padding-bottom: 110px; }
+  .vis[data-mode="cover"] { --cover: min(64vh, 560px); }
+  .vis[data-mode="cover"] .vis-meta { max-width: 40vw; }
+  .vis[data-mode="cover"] .vis-title { font-size: clamp(1.6rem, 4.4vh, 3rem); }
+}
+
+.vis-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / .15); }
+.vis-progress > div { height: 100%; background: var(--vis-accent); transform-origin: left; transform: scaleX(0); }
+
+.vis-ui { position: absolute; left: 0; right: 0; transition: opacity .4s; }
+.vis.idle .vis-ui { opacity: 0; pointer-events: none; }
+.vis-top {
+  top: 0; display: flex; gap: 8px; align-items: center; justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 12px) 12px 12px;
+}
+.vis-modes { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgb(0 0 0 / .55); margin-right: auto; overflow-x: auto; scrollbar-width: none; }
+.vis-modes button {
+  border: 0; border-radius: 999px; padding: 7px 14px; background: none; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap;
+}
+.vis-modes button[aria-pressed="true"] { background: #fff; color: #111; }
+.vis-btn {
+  width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer; flex: none;
+  display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff;
+}
+.vis-btn[hidden] { display: none; }
+.vis-btn svg { width: 24px; height: 24px; fill: currentColor; }
+.vis-btn.big { width: 64px; height: 64px; background: #fff; color: #111; }
+.vis-btn.big svg { width: 32px; height: 32px; }
+.vis-btn:focus-visible, .vis-modes button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.vis .i-pause, .vis.playing .i-play { display: none; }
+.vis.playing .i-pause { display: block; }
+.vis-bottom { bottom: 0; padding: 12px 12px calc(env(safe-area-inset-bottom) + 20px); display: grid; justify-items: center; gap: 10px; }
+.vis-controls { display: flex; gap: 20px; align-items: center; }
+.vis-note { margin: 0; padding: 6px 12px; border-radius: 999px; background: rgb(0 0 0 / .6); color: #e4e7ec; font-size: .8rem; text-align: center; max-width: 92vw; }
+.vis-note[hidden] { display: none; }
+.vis.live .vis-progress { display: none; }
+/* phones: the mode switch moves above the play controls, the top keeps only full screen and close */
+@media (max-width: 560px) {
+  .vis-top { justify-content: flex-end; }
+  .vis-modes { position: fixed; left: 50%; transform: translateX(-50%); margin: 0; bottom: calc(env(safe-area-inset-bottom) + 100px); max-width: calc(100vw - 24px); }
+  .vis-modes button { padding: 7px 11px; font-size: .9rem; }
+  .vis-stage { padding-bottom: calc(env(safe-area-inset-bottom) + 160px); }
+  .vis[data-mode="particles"] .vis-meta { bottom: calc(env(safe-area-inset-bottom) + 160px); }
+}
+@media (prefers-reduced-motion: reduce) { .vis-cover { transition: none; } }

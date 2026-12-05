@@ -65,6 +65,9 @@
         <button id="btn-next" class="icon-btn" data-i18n-aria="player.next">
           <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
         </button>
+        <button id="btn-vis" class="icon-btn" data-i18n-aria="vis.open" data-i18n-title="vis.open">
+          <svg viewBox="0 0 24 24"><path d="M3 21V11h3v10zm5 0V5h3v16zm5 0v-7h3v7zm5 0V8h3v13z"/></svg>
+        </button>
         <div id="vol" class="vol" hidden>
           <button id="btn-vol" class="icon-btn" data-i18n-aria="player.volume" aria-expanded="false">
             <svg viewBox="0 0 24 24" class="i-vol"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
@@ -83,6 +86,50 @@
       </div>
     </div>
   </footer>
+
+  <div id="vis" class="vis" hidden role="dialog" aria-modal="true" data-i18n-aria="vis.title" tabindex="-1">
+    <div id="vis-blur" class="vis-blur" aria-hidden="true"></div>
+    <div class="vis-grad" aria-hidden="true"></div>
+    <canvas id="vis-canvas" class="vis-canvas" aria-hidden="true"></canvas>
+    <div class="vis-stage">
+      <img id="vis-cover" class="vis-cover" alt="">
+      <div class="vis-meta">
+        <div id="vis-kicker" class="vis-kicker"></div>
+        <div id="vis-title" class="vis-title"></div>
+        <div id="vis-artist" class="vis-artist"></div>
+      </div>
+    </div>
+    <div id="vis-progress" class="vis-progress" hidden><div></div></div>
+    <div class="vis-top vis-ui">
+      <div class="vis-modes" role="group" data-i18n-aria="vis.modes">
+        <button data-vis-mode="cover" data-i18n="vis.mode.cover"></button>
+        <button data-vis-mode="bars" data-i18n="vis.mode.bars"></button>
+        <button data-vis-mode="wave" data-i18n="vis.mode.wave"></button>
+        <button data-vis-mode="particles" data-i18n="vis.mode.particles"></button>
+      </div>
+      <button id="vis-fullscreen" class="vis-btn" data-i18n-aria="vis.fullscreen" data-i18n-title="vis.fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
+      </button>
+      <button id="vis-close" class="vis-btn" data-i18n-aria="vis.close" data-i18n-title="vis.close">
+        <svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg>
+      </button>
+    </div>
+    <div class="vis-bottom vis-ui">
+      <p id="vis-note" class="vis-note" hidden></p>
+      <div class="vis-controls">
+        <button id="vis-prev" class="vis-btn" data-i18n-aria="player.prev">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></svg>
+        </button>
+        <button id="vis-play" class="vis-btn big" data-i18n-aria="player.play">
+          <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+          <svg viewBox="0 0 24 24" class="i-pause"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <button id="vis-next" class="vis-btn" data-i18n-aria="player.next">
+          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
 
   <audio id="audio" preload="auto"></audio>
   <audio id="audio2" preload="auto"></audio>
