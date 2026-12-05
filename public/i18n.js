@@ -63,4 +63,5 @@ export function applyI18n(root) {
   root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = tText(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = tText(el.dataset.i18nPlaceholder); });
   root.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', tText(el.dataset.i18nAria)); });
+  root.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = tText(el.dataset.i18nTitle); });
 }

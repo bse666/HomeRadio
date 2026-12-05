@@ -208,6 +208,20 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       AirPlay-Lautsprecher (startet/beendet die Zone), Lautsprecher an/aus und Lautstärke je Gerät,
       Fehlerhinweis. Kopplung (PIN), Überblenden der Zone und OwnTone-Status bleiben auf `#/speakers`
       („Kopplung und Einstellungen“), der Tab dafür entfällt.
+- [x] Visualisierung (Sven, v0.8.0): Taste mit Balken-Symbol in der Player-Leiste öffnet eine Vollbild-Ansicht
+      (`public/visual.js`, reine Logik in `public/visual-core.js`, getestet). Modi, gemerkt je Gerät
+      (localStorage `homeradio.visual`): **Cover** (Cover scharf, dahinter groß und unscharf), **Spektrum**
+      (Balken), **Welle** (Oszilloskop mit Nachleuchten), **Partikel** (rundes Cover, Strahlenkranz, Partikel
+      auf dem Beat). Farben aus dem Cover (48×48-Pixel, Farbeimer gewichtet nach Sättigung, Akzente mit
+      Kontrast ≥ 4,5 zum dunklen Grund). Ohne Cover und bei Radio ein **generiertes Cover**: Farbverlauf aus dem
+      Hash von Album/Sender, ruhige Formen, Titel groß (Größe passt sich an), Künstler kursiv in Serifenschrift;
+      bei Radio aus dem ICY-Titel „Künstler - Titel“. Dasselbe generierte Cover steht auch in der Player-Leiste.
+      Echte Pegel per Web-Audio-`AnalyserNode` nur, wenn dieses Gerät selbst spielt (Streams kommen über den
+      eigenen Server, also kein CORS-Problem); das Einhängen passiert erst beim Öffnen eines Visualizers und
+      bleibt bis zum Neuladen. Sonst simulierte Animation im Takt (BPM aus der Analyse, `bpm` im Snapshot)
+      mit Hinweis: anderes Gerät, AirPlay-Zone, iPhone/iPad (Web Audio würde die Wiedergabe im Hintergrund
+      stören) oder kein Signal. Hält den Bildschirm wach (Wake Lock), Vollbild wo möglich, Bedienung blendet
+      sich beim Spielen nach 3,5 s aus.
 - [x] Klick auf Cover/Titel in der Player-Leiste (Sven, v0.7.0): Musik → DJ-Pult mit Warteschlange,
       Radio → Senderliste; ist man schon dort, scrollt es nach oben. Ohne DJ-Rechte gibt es die
       Player-Leiste nicht (PIN-Seite); ist der Party-Modus an, bietet die PIN-Seite „Zur Wunschliste“

@@ -4,6 +4,7 @@
 import { initI18n, t, tText, raw, lang, LANGUAGES, setLanguage, applyI18n } from './i18n.js';
 import { createLiveConnection } from './live.js';
 import { matchScore } from './fuzzy.js';
+import { createVisualizer, generateCover, generatedCoverFor } from './visual.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -40,6 +41,8 @@ function art(albumId, hasCover, label, cls = 'art') {
 
 /** Server settings from /api/config (DJ rights, AirPlay, party); filled at start. */
 let cfg = {};
+/** Full-screen visualization (visual.js), created once the player exists. */
+let vis = null;
 
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`/api${path}`, {
@@ -134,6 +137,7 @@ const player = {
   sync() {
     const cur = this.current;
     this.render();
+    vis?.update();
     if (this.zone) {
       // the speakers play now: this browser stays quiet and only shows the state
       if (this.loadedItem || this.playing) { this.stopAll(); this.loadedItem = null; }
@@ -408,7 +412,9 @@ const player = {
     $('#np-artist').textContent = [artistName(tr.artist), tr.album].filter(Boolean).join(' · ');
     const img = $('#np-cover');
     img.onerror = null;
-    if (tr.hasCover) { img.src = coverUrl(tr.albumId); img.style.visibility = ''; } else { img.removeAttribute('src'); img.style.visibility = 'hidden'; }
+    // no cover: the same generated one the visualization shows
+    img.src = tr.hasCover ? coverUrl(tr.albumId) : generateCover(generatedCoverFor({ ...tr, artist: artistName(tr.artist), genre: tr.genre ? genreName(tr.genre) : '' }, tText));
+    img.style.visibility = '';
     document.title = `${tr.title} – HomeRadio`;
     this.updateMediaSession();
   },
@@ -562,6 +568,46 @@ document.addEventListener('click', (e) => {
   if (isOutOpen() && !outEl.contains(e.target)) closeOutputs();
 });
 
+// ---------- visualization ----------
+
+/** What the full-screen visualization shows; null when nothing plays. */
+function visualInfo() {
+  const zone = player.zone;
+  const local = player.isOutput && !zone;
+  // real audio levels only where this browser plays the sound itself; never on iOS (see visual.js)
+  const simReason = zone ? 'zone' : !player.isOutput ? 'remote' : !canSetVolume ? 'ios' : null;
+  // another device plays: we cannot see its pause state, so the animation keeps running
+  const base = { playing: zone ? zone.playing : (local ? player.playing : true), canAnalyse: !simReason, simReason };
+  const radio = player.radio;
+  if (radio) return { ...base, kind: 'radio', key: `radio:${radio.id}:${radio.title || ''}`, station: radio.name, title: radio.title, bpm: null };
+  const item = player.current;
+  if (!item) return null;
+  const tr = item.track;
+  return {
+    ...base,
+    kind: 'track',
+    key: `item:${item.id}`,
+    title: tr.title,
+    artist: artistName(tr.artist),
+    album: tr.album,
+    genre: tr.genre ? genreName(tr.genre) : '',
+    coverUrl: tr.hasCover ? coverUrl(tr.albumId) : null,
+    bpm: tr.bpm,
+    position: local ? () => {
+      const el = player.el;
+      return Number.isFinite(el.duration) && el.duration > 0 ? { cur: el.currentTime, dur: el.duration } : null;
+    } : null,
+  };
+}
+
+vis = createVisualizer({
+  elements,
+  info: visualInfo,
+  actions: { toggle: () => player.toggle(), next: () => player.next(), prev: () => player.prev() },
+  text: tText,
+});
+$('#btn-vis').addEventListener('click', () => vis.open());
+
 // already on the page the cover leads to: show the current item instead of doing nothing
 $('#np-link').addEventListener('click', (e) => {
   if (location.hash === $('#np-link').getAttribute('href')) {
@@ -580,6 +626,8 @@ seek.addEventListener('change', () => {
 const setPlaying = (on) => {
   playerEl.classList.toggle('playing', on);
   $('#btn-play').setAttribute('aria-label', tText(on ? 'player.pause' : 'player.play'));
+  $('#vis-play').setAttribute('aria-label', tText(on ? 'player.pause' : 'player.play'));
+  vis?.update();
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
 };
 
