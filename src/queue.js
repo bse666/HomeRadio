@@ -36,9 +36,11 @@ export class PlayQueue extends EventEmitter {
     this.version = 0;
     this.autoSettings = normalizeAutoSettings(this.#kvGet('auto'));
     this.party = normalizeParty(this.#kvGet('party'));
-    // a live station playing instead of the queue: { id, name, favicon, title }; the queue waits meanwhile
+    // a live station playing instead of the queue: { id, name, favicon, title, cover }; the queue waits meanwhile
     const radio = this.#kvGet('radio');
-    this.radio = radio?.id ? { ...radio, title: null } : null;
+    this.radio = radio?.id ? { ...radio, title: null, cover: null } : null;
+    // optional cover lookup for radio titles: { find(title) → Promise<url|null> } (src/artwork.js)
+    this.artwork = null;
   }
 
   #kvGet(key) {
@@ -255,7 +257,7 @@ export class PlayQueue extends EventEmitter {
 
   /** Plays a station on the output device; the queue keeps its place and resumes afterwards. */
   playRadio(station) {
-    this.radio = { id: station.id, name: station.name, favicon: station.favicon ?? null, title: null };
+    this.radio = { id: station.id, name: station.name, favicon: station.favicon ?? null, title: null, cover: null };
     this.#kvSet('radio', { id: station.id, name: station.name, favicon: station.favicon ?? null });
     this.#changed();
   }
@@ -267,11 +269,18 @@ export class PlayQueue extends EventEmitter {
     return true;
   }
 
-  /** Now-playing text from the station's ICY metadata. */
+  /** Now-playing text from the station's ICY metadata; looks up a cover for it in the background. */
   setRadioTitle(stationId, title) {
+    title = title || null;
     if (!this.radio || this.radio.id !== stationId || this.radio.title === title) return;
-    this.radio = { ...this.radio, title: title || null };
+    this.radio = { ...this.radio, title, cover: null };
     this.#changed();
+    if (!title || !this.artwork) return;
+    this.artwork.find(title).then((cover) => {
+      if (!cover || this.radio?.id !== stationId || this.radio.title !== title) return;
+      this.radio = { ...this.radio, cover };
+      this.#changed();
+    }, () => {});
   }
 
   // ---------- party wishes ----------

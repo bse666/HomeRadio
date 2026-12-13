@@ -47,7 +47,7 @@ const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : 
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
 export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion(),
-  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null, search = new LibrarySearch(db) }) {
+  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null, search = new LibrarySearch(db), artwork = null }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -156,6 +156,11 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
       json(res, 200, queue.snapshot());
     }],
     ['POST', /^\/api\/radio\/stop$/, (req, res) => { queue.stopRadio(); json(res, 200, queue.snapshot()); }],
+    ['GET', /^\/api\/artwork\/([0-9a-f]{40}\.(?:jpg|png|webp))$/, (req, res, url, [, name]) => {
+      const file = artwork?.file(name);
+      if (!file) return json(res, 404, { error: 'No cover' });
+      sendFile(req, res, file, { type: mimeFor(file), cache: 'public, max-age=604800, immutable' });
+    }],
     ['GET', /^\/api\/radio\/(\d+)\/stream$/, async (req, res, url, [, id]) => {
       const sid = Number(id);
       const s = await radio.stream(sid, { onTitle: (title) => queue.setRadioTitle(sid, title) });

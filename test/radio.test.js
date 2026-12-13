@@ -134,7 +134,7 @@ test('playing a station: proxy strips metadata, title reaches the snapshot, queu
   const st = (await call('GET', '/api/radio')).body[0];
   await call('POST', '/api/queue/play', { trackIds: [1] });
   const played = await call('POST', `/api/radio/${st.id}/play`);
-  assert.deepEqual(played.body.radio, { id: st.id, name: 'Test FM', favicon: null, title: null });
+  assert.deepEqual(played.body.radio, { id: st.id, name: 'Test FM', favicon: null, title: null, cover: null });
   assert.equal(played.body.current.track.title, 'Song One'); // the queue keeps its place
 
   const stream = await call('GET', `/api/radio/${st.id}/stream`);

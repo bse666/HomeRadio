@@ -11,6 +11,9 @@ export function loadConfig(env = process.env) {
     dataDir,
     dbFile: path.join(dataDir, 'homeradio.db'),
     coverDir: path.join(dataDir, 'covers'),
+    artworkDir: path.join(dataDir, 'artwork'),
+    // look up covers for radio titles online (iTunes, MusicBrainz); off = only the own library
+    radioArtwork: !/^(0|false|no|off)$/i.test(env.HOMERADIO_RADIO_ARTWORK || ''),
     settingsFile: path.join(dataDir, 'settings.json'),
     // Address other devices use to reach the server (empty = automatic)
     baseUrl: env.HOMERADIO_BASE_URL || '',

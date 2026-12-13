@@ -5,6 +5,7 @@ import { initI18n, t, tText, raw, lang, LANGUAGES, setLanguage, applyI18n } from
 import { createLiveConnection } from './live.js';
 import { matchScore } from './fuzzy.js';
 import { createVisualizer, generateCover, generatedCoverFor } from './visual.js';
+import { splitStreamTitle } from './visual-core.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -394,14 +395,25 @@ const player = {
     if (out.classList.contains('open')) renderOutputs();
     // cover and title lead to what is playing: the station list for radio, else the queue in the DJ panel
     $('#np-link').setAttribute('href', radio ? '#/radio' : '#/dj');
+    const badge = $('#np-badge');
+    badge.hidden = true;
     if (radio) {
-      $('#np-title').textContent = radio.title || radio.name;
-      $('#np-artist').textContent = radio.title ? radio.name : tText('radio.live');
+      // a song cover when one was found; the station stays visible as badge, in the text and as LIVE
+      const split = splitStreamTitle(radio.title);
+      $('#np-title').textContent = split?.title ?? radio.title ?? radio.name;
+      $('#np-artist').textContent = split ? `${split.artist} · ${radio.name}` : (radio.title ? radio.name : tText('radio.live'));
       $('#np-time').textContent = tText('radio.liveBadge');
       const img = $('#np-cover');
-      img.onerror = () => { img.onerror = null; img.src = '/icons/icon-192.png'; };
-      img.src = radio.favicon || '/icons/icon-192.png';
+      const fallback = radioCoverFallback(radio);
+      img.onerror = () => { img.onerror = null; img.src = fallback; };
+      img.src = radio.cover || radio.favicon || fallback;
       img.style.visibility = '';
+      if (radio.cover) {
+        badge.onerror = () => { badge.onerror = null; badge.src = '/icons/icon-192.png'; };
+        badge.src = radio.favicon || '/icons/icon-192.png';
+        badge.alt = radio.name;
+        badge.hidden = false;
+      }
       document.title = `${radio.title || radio.name} – HomeRadio`;
       this.updateMediaSession();
       return;
@@ -423,8 +435,15 @@ const player = {
     if (!('mediaSession' in navigator)) return;
     const radio = this.radio;
     if (radio) {
-      const artwork = [{ src: new URL(radio.favicon || '/icons/icon-512.png', location.href).href, sizes: '512x512' }];
-      navigator.mediaSession.metadata = new MediaMetadata({ title: radio.title || radio.name, artist: radio.title ? radio.name : tText('radio.live'), album: '', artwork });
+      const split = splitStreamTitle(radio.title);
+      const artwork = [{ src: new URL(radio.cover || radio.favicon || '/icons/icon-512.png', location.href).href, sizes: radio.cover ? '600x600' : '512x512' }];
+      // the station goes into the album line, so the lock screen still says which station plays
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: split?.title ?? radio.title ?? radio.name,
+        artist: split?.artist ?? (radio.title ? radio.name : tText('radio.live')),
+        album: split ? `${radio.name} · ${tText('radio.liveBadge')}` : '',
+        artwork,
+      });
       return;
     }
     if (!this.current) return;
@@ -568,6 +587,15 @@ document.addEventListener('click', (e) => {
   if (isOutOpen() && !outEl.contains(e.target)) closeOutputs();
 });
 
+/** Colourful generated cover for a station without song cover and logo (same as the visualization). */
+function radioCoverFallback(radio) {
+  const split = splitStreamTitle(radio.title);
+  return generateCover({
+    seed: `radio:${radio.name}`, kicker: radio.name, title: split?.title ?? radio.title ?? radio.name,
+    artist: split?.artist ?? (radio.title ? '' : tText('radio.live')), live: true,
+  });
+}
+
 // ---------- visualization ----------
 
 /** What the full-screen visualization shows; null when nothing plays. */
@@ -579,7 +607,12 @@ function visualInfo() {
   // another device plays: we cannot see its pause state, so the animation keeps running
   const base = { playing: zone ? zone.playing : (local ? player.playing : true), canAnalyse: !simReason, simReason };
   const radio = player.radio;
-  if (radio) return { ...base, kind: 'radio', key: `radio:${radio.id}:${radio.title || ''}`, station: radio.name, title: radio.title, bpm: null };
+  if (radio) {
+    return {
+      ...base, kind: 'radio', key: `radio:${radio.id}:${radio.title || ''}:${radio.cover || ''}`,
+      station: radio.name, stationLogo: radio.favicon, title: radio.title, coverUrl: radio.cover, bpm: null,
+    };
+  }
   const item = player.current;
   if (!item) return null;
   const tr = item.track;

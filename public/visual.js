@@ -277,7 +277,17 @@ export function createVisualizer({ elements, info, actions, text }) {
     const split = radio ? splitStreamTitle(i.title) : null;
     const title = radio ? (split?.title ?? i.title ?? i.station) : i.title;
     const sub = radio ? (split?.artist ?? (i.title ? '' : text('radio.live'))) : i.artist;
-    $('#vis-kicker').textContent = radio ? i.station : (i.album || '');
+    $('#vis-kicker').textContent = radio ? `${text('radio.liveBadge')} · ${i.station}` : (i.album || '');
+    const logo = $('#vis-station');
+    if (radio && i.stationLogo) {
+      if (logo.dataset.src !== i.stationLogo) {
+        logo.dataset.src = i.stationLogo;
+        delete logo.dataset.failed;
+        logo.onerror = () => { logo.dataset.failed = '1'; logo.hidden = true; };
+        logo.src = i.stationLogo;
+      }
+      logo.hidden = !!logo.dataset.failed;
+    } else logo.hidden = true;
     $('#vis-title').textContent = title;
     $('#vis-artist').textContent = sub || '';
     root.classList.toggle('live', radio);
