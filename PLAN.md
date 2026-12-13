@@ -53,6 +53,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `OWNTONE_DIAG` | `0` | Nur Compose, Dienst `owntone`: `1` = nach einem Startfehler weiterlaufen, damit das Log sichtbar bleibt |
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
+| `HOMERADIO_RADIO_ARTWORK` | `true` | Cover für Radio-Titel online suchen (iTunes, MusicBrainz/Cover Art Archive); `false` = nur eigene Bibliothek |
 | `HOMERADIO_ANALYSIS_LOAD` | `50` | Anteil der Zeit (%), den die Analyse arbeiten darf; dazwischen ruht sie (ffmpeg mit einem Thread, `nice 19`) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 | `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
@@ -99,6 +100,17 @@ und später für AirPlay/OwnTone und Podcast-Links.
       („StreamTitle“) landen im Queue-Snapshot (`radio.title`) und damit auf allen Geräten. Läuft ein Sender,
       wartet die Warteschlange; Weiter/Zurück oder ein neuer Titel kehren zu ihr zurück.
       Offen: Sender im Party-Modus/auf der Wunschseite anzeigen, Sender in Programmplan/Wecker.
+- [x] Cover beim Radiohören (Sven, v0.9.0, `src/artwork.js`): aus dem ICY-Titel „Künstler - Titel“ sucht der
+      Server ein Cover, zuerst in der eigenen Bibliothek (gleicher Titel, Künstler passt), dann online bei der
+      iTunes Search API, danach MusicBrainz + Cover Art Archive. Gesendet werden nur Künstler und Titel; Treffer
+      müssen bei Künstler und Titel passen, sonst kein Cover. Bilder liegen in `/data/artwork`, ausgeliefert
+      unter `/api/artwork/<sha1>.jpg` (ohne PIN, wie Album-Cover); Tabelle `radio_artwork` merkt sich auch
+      Fehlschläge (7 Tage, bei Netzfehlern 1 h). Online-Abfragen laufen nacheinander. Die Warteschlange setzt
+      `radio.cover` im Snapshot, sobald das Cover da ist, und leert es bei jedem Titelwechsel.
+      Anzeige: Player-Leiste zeigt das Cover mit dem Senderlogo als Badge unten rechts, Text „Titel“ /
+      „Künstler · Sender“, dazu LIVE. Visualisierung: Cover groß, darunter Logo + „LIVE · Sender“.
+      Sperrbildschirm (Media Session): Cover als Artwork, Sender im Album-Feld. Ohne Cover wie bisher
+      Senderlogo, ohne Logo ein generiertes Cover.
 
 ### Automatische Warteschlange (à la mpd-sima)
 Wenn die Warteschlange fast leer ist, passende Titel nachfüllen statt aufzuhören.

@@ -14,6 +14,7 @@ const PUBLIC_API = [
   /^\/api\/login$/,
   /^\/api\/guest\//,
   /^\/api\/albums\/\d+\/cover$/,
+  /^\/api\/artwork\/[0-9a-f]+\.\w+$/,
   /^\/api\/party\/qr\.svg$/,
 ];
 

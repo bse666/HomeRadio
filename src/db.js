@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS scan_errors (
   error TEXT NOT NULL
 );
 
+-- cover art found online for radio titles (src/artwork.js); file NULL = nothing found until expires_at
+CREATE TABLE IF NOT EXISTS radio_artwork (
+  key        TEXT PRIMARY KEY,
+  file       TEXT,
+  expires_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

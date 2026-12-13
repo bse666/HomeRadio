@@ -43,7 +43,10 @@
     <input type="range" id="seek" class="seek" min="0" max="1000" value="0" step="1" data-i18n-aria="player.position">
     <div class="player-row">
       <a id="np-link" class="np-link" href="#/dj">
-        <img id="np-cover" class="np-cover" alt="" width="48" height="48">
+        <span class="np-art">
+          <img id="np-cover" class="np-cover" alt="" width="48" height="48">
+          <img id="np-badge" class="np-badge" alt="" width="20" height="20" hidden>
+        </span>
         <div class="np-text">
           <div id="np-title" class="np-title"></div>
           <div id="np-artist" class="np-artist"></div>
@@ -94,7 +97,10 @@
     <div class="vis-stage">
       <img id="vis-cover" class="vis-cover" alt="">
       <div class="vis-meta">
-        <div id="vis-kicker" class="vis-kicker"></div>
+        <div class="vis-kicker-row">
+          <img id="vis-station" class="vis-station" alt="" width="28" height="28" hidden>
+          <div id="vis-kicker" class="vis-kicker"></div>
+        </div>
         <div id="vis-title" class="vis-title"></div>
         <div id="vis-artist" class="vis-artist"></div>
       </div>
