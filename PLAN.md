@@ -187,7 +187,7 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 
 ### Phasen
 
-1. **Testversion (0.10.0-beta)**, gebaut: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
+1. **Testversion (v0.10.0)**, gebaut: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
    Künstler, Jahre, Reihenfolge), Einschalten/Umschalten/Pause, gemeinsames Weiter, Synchronanzeige (Abweichung in ms), Regler „Versatz“,
    Cover über `/now`. Warteschlange, DJ-Pult, Radio und AirPlay bleiben unverändert daneben. Titelwechsel ohne Überblenden.
    - Die CI prüft: zwei Browser liegen unter 50 ms auseinander, auch nach Weiter und Pause. Offen: auf Svens Geräten
