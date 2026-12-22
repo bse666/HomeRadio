@@ -53,6 +53,18 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     res.end(JSON.stringify(body));
   };
 
+  // What each station sent last through the proxy, for clients that play it on their own.
+  // Kept only while somebody listens.
+  const heard = new Map(); // station id → { listeners, title, cover }
+  const hear = (id, title) => {
+    const entry = heard.get(id);
+    if (!entry || entry.title === (title || null)) return;
+    entry.title = title || null;
+    entry.cover = null;
+    if (!entry.title || !artwork) return;
+    artwork.find(title).then((cover) => { if (entry.title === title) entry.cover = cover || null; }, () => {});
+  };
+
   const routes = [
     ['GET', /^\/api\/health$/, (req, res) => json(res, 200, { ok: true })],
     ['GET', /^\/api\/version$/, (req, res) => json(res, 200, { version })],
@@ -163,14 +175,26 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     }],
     ['GET', /^\/api\/radio\/(\d+)\/stream$/, async (req, res, url, [, id]) => {
       const sid = Number(id);
-      const s = await radio.stream(sid, { onTitle: (title) => queue.setRadioTitle(sid, title) });
+      const s = await radio.stream(sid, { onTitle: (title) => { queue.setRadioTitle(sid, title); hear(sid, title); } });
       // browsers know audio/aac, not the Shoutcast name audio/aacp
       const type = s.contentType.replace(/aacp/i, 'aac').split(';')[0];
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       if (req.method === 'HEAD') { s.close(); return res.end(); }
-      res.on('close', s.close);
+      const entry = heard.get(sid) ?? { listeners: 0, title: null, cover: null };
+      entry.listeners++;
+      heard.set(sid, entry);
+      res.on('close', () => {
+        s.close();
+        if (--entry.listeners === 0) heard.delete(sid);
+      });
       s.body.on('error', () => res.destroy());
       s.body.pipe(res);
+    }],
+
+    // title and cover of a station somebody is listening to; reading changes nothing
+    ['GET', /^\/api\/radio\/(\d+)\/now$/, (req, res, url, [, id]) => {
+      const entry = heard.get(Number(id));
+      json(res, 200, { title: entry?.title ?? null, cover: entry?.cover ?? null });
     }],
 
     // ----- AirPlay zone (server plays, OwnTone sends to the speakers) -----

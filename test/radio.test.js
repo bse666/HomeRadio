@@ -38,6 +38,9 @@ before(async () => {
         sock.end(`HTTP/1.1 200 OK\r\nContent-Type: audio/x-scpls\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
       } else if (line.startsWith('GET /moved')) {
         sock.end(`HTTP/1.1 302 Found\r\nLocation: /live\r\nContent-Length: 0\r\n\r\n`);
+      } else if (line.startsWith('GET /open')) { // stays on air until the client leaves
+        sock.write(`ICY 200 OK\r\nContent-Type: audio/mpeg\r\nicy-metaint: ${METAINT}\r\n\r\n`);
+        sock.write(Buffer.concat([AUDIO.subarray(0, METAINT), metaBlock("StreamTitle='Open - Air';")]));
       } else if (line.startsWith('GET /live')) {
         const wantsMeta = /icy-metadata:\s*1/i.test(req.toString());
         sock.write(`ICY 200 OK\r\nContent-Type: audio/aacp\r\n${wantsMeta ? `icy-metaint: ${METAINT}\r\n` : ''}\r\n`);
@@ -149,4 +152,22 @@ test('playing a station: proxy strips metadata, title reaches the snapshot, queu
   const next = await call('POST', '/api/queue/play', { trackIds: [1] });
   assert.equal(next.body.radio, null, 'playing tracks leaves the radio');
   assert.equal((await call('GET', '/api/radio/9999/stream')).status, 404);
+});
+
+test('now playing of a station somebody listens to, without selecting it', async () => {
+  const added = (await call('POST', '/api/radio', { name: 'Open FM', url: `${stationBase}/open` })).body;
+  const now = () => call('GET', `/api/radio/${added.id}/now`);
+  assert.deepEqual((await now()).body, { title: null, cover: null });
+
+  const before = queue.snapshot();
+  const abort = new AbortController();
+  const stream = await fetch(`${base}/api/radio/${added.id}/stream`, { signal: abort.signal });
+  await stream.body.getReader().read();
+  assert.equal((await now()).body.title, 'Open - Air');
+  assert.equal(queue.snapshot().radio, before.radio, 'reading does not change what HomeRadio plays');
+
+  abort.abort();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual((await now()).body, { title: null, cover: null });
+  await call('DELETE', `/api/radio/${added.id}`);
 });
