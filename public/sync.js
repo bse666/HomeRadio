@@ -2,7 +2,7 @@
 // Positions are compared with the server's clock; small errors are corrected by playing slightly
 // faster or slower (inaudible), large ones by jumping.
 
-export const DEAD_BAND = 0.01;   // s: close enough, play at normal speed
+export const DEAD_BAND = 0.005;  // s: close enough, play at normal speed
 export const MAX_RATE = 0.01;    // at most 1 % faster or slower
 export const SEEK_ABOVE = 0.25;  // s: jump instead of creeping up
 export const SEEK_ABOVE_NEW = 0.06; // right after tuning in or a jump, while nobody listens closely yet

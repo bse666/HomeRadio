@@ -39,7 +39,9 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
   let format = localStorage.getItem(FORMAT_KEY) || '';
   let timer = null;
   let starting = null;
-  let lag = 0.06;               // s an element needs from play()/jump until sound, learned while playing
+  // s an element needs until sound comes, learned while playing: after a jump, and for a loaded track
+  const lag = { jump: 0.06, start: 0.03 };
+  let learn = null;             // which of them the next measurement tells us about
   let errors = [];
   let settle = 0;
   let jumps = 0;
@@ -100,7 +102,8 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
   }
 
   function jump(slot) {
-    el().currentTime = targetPosition(slot, now()) + lag;
+    el().currentTime = targetPosition(slot, now()) + lag.jump;
+    learn = 'jump';
     el().playbackRate = 1;
     jumps++;
     resetMeasure();
@@ -153,10 +156,11 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
         play(elements[i]);
         active = i;
         jumps = 0;
+        learn = 'start';
         resetMeasure();
         setTimeout(() => { if (active === i) clear(old); }, Math.max(0, next.startsAt - now()));
         onChange();
-      }, Math.max(0, left - lag * 1000));
+      }, Math.max(0, left - lag.start * 1000));
     }
   }
 
@@ -170,8 +174,11 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
     const error = median(errors);
     measured = error * 1000;
     const c = correction(error, { jumps });
+    if (learn) { // it came too late or too early: aim better next time
+      lag[learn] = Math.max(0, Math.min(0.5, lag[learn] - error * 0.8));
+      learn = null;
+    }
     if (c.seek) {
-      lag = Math.max(0, Math.min(0.5, lag - error)); // it came too late or too early: aim better next time
       jump(slot);
     } else {
       if (jumps < 3) jumps = 3; // in step now: from here on only creep

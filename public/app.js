@@ -6,6 +6,7 @@ import { createLiveConnection } from './live.js';
 import { matchScore } from './fuzzy.js';
 import { createVisualizer, generateCover, generatedCoverFor } from './visual.js';
 import { splitStreamTitle } from './visual-core.js';
+import { createChannelPlayer, TRIM_MAX } from './channel-player.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -84,6 +85,8 @@ function setState(s) {
 function connectEvents() {
   createLiveConnection({
     onState: setState,
+    events: { program: (p) => chan.setProgram(p) },
+    keepOpen: () => chan.on, // a skip has to reach this device in time, also in the background
     // after a reconnect (or a server restart, where versions start at 0 again) accept the next state
     onOpen: () => { if (queue.state) queue.state.version = -1; },
     // a hidden tab only needs updates if it is the one playing
@@ -139,6 +142,11 @@ const player = {
     const cur = this.current;
     this.render();
     vis?.update();
+    if (chan.tuned) {
+      // this device is on a channel: the shared queue stays quiet here
+      if (this.loadedItem || this.playing) { this.stopAll(); this.loadedItem = null; }
+      return;
+    }
     if (this.zone) {
       // the speakers play now: this browser stays quiet and only shows the state
       if (this.loadedItem || this.playing) { this.stopAll(); this.loadedItem = null; }
@@ -280,6 +288,7 @@ const player = {
   /** Sets this device's volume; a running fade picks it up on its next step. */
   setVolume(v) {
     localStorage.setItem(VOLUME_KEY, String(Math.max(0, Math.min(1, v))));
+    chan.setVolume();
     if (!this.fading) for (const el of elements) el.volume = deviceVolume();
     renderVolume();
   },
@@ -302,6 +311,7 @@ const player = {
   },
 
   toggle() {
+    if (chan.tuned) { chan.toggle().catch((e) => console.warn(e)); return; }
     if (this.zone) { api(`/airplay/${this.zone.playing ? 'pause' : 'play'}`, { method: 'POST' }).catch(() => {}); return; }
     if (!this.current && !this.radio) return;
     if (!this.isOutput) {
@@ -324,6 +334,7 @@ const player = {
 
   /** Stop: ends playback and goes back to the start of the track; a station's connection is closed. */
   stop() {
+    if (chan.tuned) { chan.leave(); return; }
     if (this.zone) { api('/airplay/pause', { method: 'POST' }).catch(() => {}); return; }
     this.cancelFade();
     this.dropPreload();
@@ -345,6 +356,7 @@ const player = {
 
   /** Starts playback on this device for a queue change the user just made here. */
   async start(promise) {
+    chan.leave();
     this.isOutput = true;
     this.autoplay = true;
     try { await promise; } catch (e) { console.warn(e); }
@@ -368,18 +380,26 @@ const player = {
   },
 
   next() {
+    if (chan.tuned) { chan.skip().catch((e) => console.warn(e)); return; }
     if (this.radio) { this.stopRadio(); return; }
     if (!this.current) return;
     if (this.isOutput && this.playing && this.startNext(0)) return;
     queue.next(this.current.id);
   },
   prev() {
+    if (chan.tuned) return;
     if (this.radio) { this.stopRadio(); return; }
     if (!this.zone && this.isOutput && this.el.currentTime > 4) { this.el.currentTime = 0; return; }
     queue.prev(this.current?.id ?? null);
   },
 
   render() {
+    playerEl.classList.toggle('on-channel', !!chan.tuned);
+    seek.disabled = !!chan.tuned;
+    $('#btn-next').disabled = $('#vis-next').disabled = chan.tuned ? chan.program?.skip === 'off' : false;
+    $('#btn-prev').disabled = $('#vis-prev').disabled = !!chan.tuned;
+    if (chan.tuned) { renderChannelBar(); return; }
+    delete $('#np-cover').dataset.channelTrack;
     const item = this.current;
     const radio = this.radio;
     playerEl.hidden = !item && !radio;
@@ -433,6 +453,15 @@ const player = {
 
   updateMediaSession() {
     if (!('mediaSession' in navigator)) return;
+    if (chan.tuned) {
+      const tr = chan.slot?.track;
+      if (!tr) return;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: tr.title, artist: artistName(tr.artist), album: chan.program.name,
+        artwork: [{ src: new URL(tr.hasCover ? coverUrl(tr.albumId) : '/icons/icon-512.png', location.href).href, sizes: '512x512' }],
+      });
+      return;
+    }
     const radio = this.radio;
     if (radio) {
       const split = splitStreamTitle(radio.title);
@@ -466,6 +495,75 @@ const player = {
 const streamUrl = (item) => `/api/tracks/${item.track.id}/stream`;
 
 const seek = $('#seek');
+
+// ---------- channels: this device plays in step with all others on the channel ----------
+const chan = createChannelPlayer({
+  elements: [$('#channel-audio'), $('#channel-audio2')], api, volume: deviceVolume, onChange: () => channelChanged(),
+});
+let channelWasTuned = false;
+
+function channelChanged() {
+  if (chan.tuned && !channelWasTuned) player.sync(); // silences the queue on this device
+  if (!chan.tuned && channelWasTuned) setPlaying(false);
+  channelWasTuned = !!chan.tuned;
+  if (chan.tuned) setPlaying(chan.on);
+  player.render();
+  vis?.update();
+  renderChannelStatus();
+}
+
+const trackCover = (tr) => (tr.hasCover ? coverUrl(tr.albumId)
+  : generateCover(generatedCoverFor({ ...tr, artist: artistName(tr.artist), genre: tr.genre ? genreName(tr.genre) : '' }, tText)));
+
+function renderChannelBar() {
+  playerEl.hidden = false;
+  playerEl.classList.remove('live', 'zone');
+  document.body.classList.add('has-player');
+  const tr = chan.slot?.track;
+  const name = chan.program ? `${chan.program.number} · ${chan.program.name}` : tText('channels.tuning');
+  $('#np-link').setAttribute('href', '#/channels');
+  $('#np-badge').hidden = true;
+  $('#np-remote').hidden = true;
+  $('#vol').hidden = !canSetVolume;
+  $('#np-title').textContent = tr?.title ?? name;
+  $('#np-artist').textContent = tr ? `${artistName(tr.artist)} · ${name}` : '';
+  const img = $('#np-cover');
+  const key = tr ? String(tr.id) : '';
+  if (img.dataset.channelTrack !== key) {
+    img.dataset.channelTrack = key;
+    img.onerror = null;
+    img.src = tr ? trackCover(tr) : '/icons/icon-192.png';
+  }
+  img.style.visibility = '';
+  document.title = `${tr?.title ?? name} – HomeRadio`;
+  renderChannelTime();
+  player.updateMediaSession();
+}
+
+function renderChannelTime() {
+  const p = chan.position;
+  if (!p) return;
+  seek.value = Math.round((p.cur / p.dur) * 1000);
+  $('#np-time').textContent = `${fmtTime(p.cur)} / ${fmtTime(p.dur)}`;
+}
+
+/** Updates the parts of the channel page that change while it is open. */
+function renderChannelStatus() {
+  const box = $('#channel-sync');
+  if (box) {
+    box.hidden = !chan.on;
+    const ms = chan.deviation;
+    box.textContent = ms == null ? tText('channels.syncing') : tText('channels.inSync', { ms: Math.abs(Math.round(ms)) });
+  }
+  $$('[data-channel]', view).forEach((el) => {
+    const mine = Number(el.dataset.channel) === chan.tuned;
+    el.classList.toggle('current', mine);
+    el.classList.toggle('playing', mine && chan.on);
+    const tr = mine ? chan.slot?.track : null;
+    if (tr) $('.sub', el).textContent = `${tr.title} · ${artistName(tr.artist)}`;
+  });
+}
+setInterval(() => { if (chan.on) { renderChannelTime(); renderChannelStatus(); } }, 1000);
 let seeking = false;
 $('#btn-play').addEventListener('click', () => player.toggle());
 $('#btn-next').addEventListener('click', () => player.next());
@@ -600,6 +698,16 @@ function radioCoverFallback(radio) {
 
 /** What the full-screen visualization shows; null when nothing plays. */
 function visualInfo() {
+  if (chan.tuned) {
+    const tr = chan.slot?.track;
+    if (!tr) return null;
+    return {
+      // reading the levels would route the sound through Web Audio and add a delay of its own
+      playing: chan.on, canAnalyse: false, simReason: 'channel', kind: 'track', key: `channel:${chan.slot.id}`,
+      title: tr.title, artist: artistName(tr.artist), album: tr.album, genre: tr.genre ? genreName(tr.genre) : '',
+      coverUrl: tr.hasCover ? coverUrl(tr.albumId) : null, bpm: tr.bpm, position: () => chan.position,
+    };
+  }
   const zone = player.zone;
   const local = player.isOutput && !zone;
   // real audio levels only where this browser plays the sound itself; never on iOS (see visual.js)
@@ -704,13 +812,13 @@ for (const el of elements) {
 if ('mediaSession' in navigator) {
   const handlers = {
     play: () => player.toggle(),
-    pause: () => { player.el.pause(); if (player.fading) player.idle.pause(); },
+    pause: () => { if (chan.tuned) { chan.pause(); return; } player.el.pause(); if (player.fading) player.idle.pause(); },
     stop: () => player.stop(),
     previoustrack: () => player.prev(),
     nexttrack: () => { player.autoplay = true; player.next(); },
-    seekbackward: (d) => { player.el.currentTime = Math.max(0, player.el.currentTime - (d.seekOffset || 10)); },
-    seekforward: (d) => { player.el.currentTime = Math.min(player.el.duration || 0, player.el.currentTime + (d.seekOffset || 10)); },
-    seekto: (d) => { player.el.currentTime = d.seekTime; player.updatePosition(); },
+    seekbackward: (d) => { if (chan.tuned) return; player.el.currentTime = Math.max(0, player.el.currentTime - (d.seekOffset || 10)); },
+    seekforward: (d) => { if (chan.tuned) return; player.el.currentTime = Math.min(player.el.duration || 0, player.el.currentTime + (d.seekOffset || 10)); },
+    seekto: (d) => { if (chan.tuned) return; player.el.currentTime = d.seekTime; player.updatePosition(); },
   };
   for (const [action, fn] of Object.entries(handlers)) {
     try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported */ }
@@ -725,6 +833,7 @@ const ICON = {
   down: '<svg viewBox="0 0 24 24"><path d="m12 17 6-6-1.4-1.4-4.6 4.6-4.6-4.6L6 11z"/></svg>',
   remove: '<svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8L17.6 9.2l-2.8-2.8zM19.7 7.1a1 1 0 0 0 0-1.4l-1.4-1.4a1 1 0 0 0-1.4 0l-1.1 1.1 2.8 2.8z"/></svg>',
   ok: '<svg viewBox="0 0 24 24"><path d="m9 16.2-3.5-3.5L4 14.2l5 5 11-11-1.4-1.4z"/></svg>',
 };
 const iconBtn = (icon, label, attrs) => `<button class="icon-btn small" aria-label="${esc(tText(label))}" title="${esc(tText(label))}" ${attrs}>${ICON[icon]}</button>`;
@@ -793,6 +902,138 @@ function bindCommon() {
     }, 1500);
   }));
   $$('[data-station]', view).forEach((b) => b.addEventListener('click', () => startStation(b.dataset.station || null)));
+}
+
+// ---------- channels ----------
+const suggestionName = (s) => (s.kind === 'decade' ? tText('channels.decade', { decade: s.value }) : genreName(s.value));
+
+function channelsHtml(list, suggestions) {
+  return `
+    <div class="section-head first"><h1>${t('nav.channels')}</h1><a class="btn" href="#/channels/new">${t('channels.new')}</a></div>
+    <p class="muted">${t('channels.hint')}</p>
+    ${list.length ? `<ul class="list channels">${list.map((c) => `
+      <li class="track channel" data-channel="${c.id}">
+        <button class="row" data-tune="${c.id}" aria-label="${esc(tText('channels.tune', { name: c.name }))}">
+          <span class="ch-no" style="${hueBg(c.name)}">${c.number}</span>
+          <span class="main"><div class="ch-name">${esc(c.name)}</div>
+            <div class="sub">${c.current ? `${esc(c.current.track.title)} · ${esc(artistName(c.current.track.artist))}` : t('channels.empty')}</div></span>
+          ${c.listeners ? `<span class="badge">${t(c.listeners === 1 ? 'channels.listener' : 'channels.listeners', { n: c.listeners })}</span>` : ''}
+        </button>
+        <span class="row-actions"><a class="icon-btn small" href="#/channels/${c.id}" aria-label="${esc(tText('channels.edit', { name: c.name }))}" title="${esc(tText('channels.edit', { name: c.name }))}">${ICON.edit}</a></span>
+      </li>`).join('')}</ul>
+      <p id="channel-sync" class="ch-sync" role="status" hidden></p>
+      <details class="ch-trim"><summary>${t('channels.trim')}</summary>
+        <p class="muted small">${t('channels.trimHint')}</p>
+        <div class="trim-row"><input type="range" id="trim" min="${-TRIM_MAX}" max="${TRIM_MAX}" step="10" value="${chan.trim}" aria-label="${esc(tText('channels.trim'))}">
+          <output id="trim-value" for="trim"></output><button class="btn" id="trim-reset" type="button">${t('channels.trimReset')}</button></div>
+      </details>`
+    : `<p class="muted">${t('channels.none')}</p>`}
+    ${suggestions.length ? `<h2>${t('channels.suggestions')}</h2><div class="chips">${suggestions.map((s, i) => `
+      <button class="chip" data-suggest="${i}">+ ${esc(suggestionName(s))} <span class="muted">${t('album.tracks', { n: s.tracks })}</span></button>`).join('')}</div>` : ''}
+    <p id="channel-msg" class="warn" role="alert" hidden></p>`;
+}
+
+function bindChannels(suggestions) {
+  const fail = (e) => { const m = $('#channel-msg'); if (m) { m.hidden = false; m.textContent = e.message; } };
+  $$('[data-tune]', view).forEach((b) => b.addEventListener('click', () => {
+    const id = Number(b.dataset.tune);
+    (chan.tuned === id ? chan.toggle() : chan.tune(id)).catch(fail);
+  }));
+  $$('[data-suggest]', view).forEach((b) => b.addEventListener('click', async () => {
+    const s = suggestions[Number(b.dataset.suggest)];
+    b.disabled = true;
+    try { await api('/channels', { method: 'POST', body: { name: suggestionName(s), config: s.config } }); route(); } catch (e) { fail(e); }
+  }));
+  const range = $('#trim');
+  const show = () => { $('#trim-value').textContent = `${range.value > 0 ? '+' : ''}${range.value} ms`; };
+  if (range) {
+    show();
+    range.addEventListener('input', () => { chan.setTrim(Number(range.value)); show(); });
+    $('#trim-reset').addEventListener('click', () => { range.value = 0; chan.setTrim(0); show(); });
+  }
+  renderChannelStatus();
+}
+
+async function channelForm(arg) {
+  const [list, genres] = await Promise.all([api('/channels'), api('/genres')]);
+  const c = arg === 'new' ? null : list.find((x) => x.id === Number(arg));
+  if (!c && arg !== 'new') { location.hash = '#/channels'; return ''; }
+  const cfg_ = c?.config ?? { genres: [], artists: [], order: 'shuffle', noRepeatHours: 8, artistGap: 3, skip: 'dj' };
+  const picked = new Set(cfg_.genres.map((g) => g.toLowerCase()));
+  const options = (name, values) => `<select name="${name}">${values.map((v) => `<option value="${v}"${cfg_[name] === v ? ' selected' : ''}>${t(`channels.${name}.${v}`)}</option>`).join('')}</select>`;
+  const num = (key, name, min, max, value) => `<label class="num"><span>${t(key)}</span><input type="number" name="${name}" min="${min}" max="${max}" value="${value ?? ''}"></label>`;
+  const html = `
+    <h1>${c ? t('channels.edit', { name: c.name }) : t('channels.new')}</h1>
+    <form id="channel-form" class="panel channel-form">
+      <label class="text"><span>${t('channels.name')}</span><input type="text" name="name" required maxlength="80" value="${esc(c?.name ?? '')}"></label>
+      ${num('channels.number', 'number', 1, 9999, c?.number)}
+      <h2>${t('channels.content')}</h2>
+      <p class="muted small">${t('channels.contentHint')}</p>
+      <fieldset><legend>${t('nav.genres')}</legend>
+        ${genres.length > 8 ? `<input type="search" id="genre-filter" class="filter" placeholder="${esc(tText('auto.genreFilter'))}" aria-label="${esc(tText('auto.genreFilter'))}" autocomplete="off">` : ''}
+        <div class="chips" id="genre-chips">${genres.map((g) => `<label class="chip check" data-genre="${esc(genreName(g.name))} ${esc(g.name)}"><input type="checkbox" name="genres" value="${esc(g.name)}"${picked.has(g.name.toLowerCase()) ? ' checked' : ''}> ${esc(genreName(g.name))}</label>`).join('')}</div>
+        <p class="muted small" id="genre-none" hidden>${t('auto.genreNone')}</p>
+      </fieldset>
+      <label class="text"><span>${t('channels.artists')}</span><input type="text" name="artists" value="${esc(cfg_.artists.join('; '))}" placeholder="${esc(tText('channels.artistsHint'))}"></label>
+      ${num('channels.yearFrom', 'yearFrom', 1000, 3000, cfg_.yearFrom)}
+      ${num('channels.yearTo', 'yearTo', 1000, 3000, cfg_.yearTo)}
+      <p id="channel-preview" class="ch-preview" role="status"></p>
+      <h2>${t('channels.playback')}</h2>
+      <label class="sel"><span>${t('channels.order')}</span>${options('order', ['shuffle', 'sequential'])}</label>
+      <div id="shuffle-options">${num('auto.historyHours', 'noRepeatHours', 0, 720, cfg_.noRepeatHours)}${num('auto.artistGap', 'artistGap', 0, 50, cfg_.artistGap)}</div>
+      <label class="sel"><span>${t('channels.skip')}</span>${options('skip', ['dj', 'off'])}</label>
+      <div class="actions">
+        <button class="btn primary" type="submit">${t('settings.save')}</button>
+        <a class="btn" href="#/channels">${t('channels.cancel')}</a>
+        ${c ? `<button class="btn" type="button" id="channel-delete">${t('channels.delete')}</button>` : ''}
+      </div>
+      <p id="channel-msg" class="warn" role="alert" hidden></p>
+    </form>`;
+  return { html, after: () => bindChannelForm(c) };
+}
+
+function bindChannelForm(c) {
+  const form = $('#channel-form');
+  bindGenreFilter();
+  const read = () => {
+    const f = new FormData(form);
+    return {
+      name: f.get('name'), number: f.get('number') || null,
+      config: {
+        genres: f.getAll('genres'), artists: f.get('artists').split(';').map((x) => x.trim()).filter(Boolean),
+        ...Object.fromEntries(['yearFrom', 'yearTo', 'noRepeatHours', 'artistGap', 'order', 'skip'].map((k) => [k, f.get(k)])),
+      },
+    };
+  };
+  let run = 0;
+  const preview = async () => {
+    const mine = ++run;
+    $('#shuffle-options').hidden = form.elements.order.value !== 'shuffle';
+    const p = await api('/channels/preview', { method: 'POST', body: read().config }).catch(() => null);
+    if (mine !== run || !p || !$('#channel-preview')) return;
+    $('#channel-preview').textContent = p.tracks ? tText('channels.preview', { tracks: p.tracks, artists: p.artists, hours: p.hours < 10 ? p.hours.toFixed(1).replace('.', lang === 'de' ? ',' : '.') : Math.round(p.hours) }) : tText('channels.empty');
+  };
+  let timer;
+  form.addEventListener('input', (e) => { if (e.target.id !== 'genre-filter') { clearTimeout(timer); timer = setTimeout(preview, 250); } });
+  preview();
+  const fail = (e) => { $('#channel-msg').hidden = false; $('#channel-msg').textContent = e.status === 409 ? tText('channels.numberTaken') : e.message; };
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api(c ? `/channels/${c.id}` : '/channels', { method: c ? 'PUT' : 'POST', body: read() });
+      location.hash = '#/channels';
+    } catch (err) { fail(err); }
+  });
+  // asks once more on the button itself instead of opening a dialog, which would stop the page
+  const del = $('#channel-delete');
+  del?.addEventListener('click', async () => {
+    if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = tText('channels.deleteSure'); return; }
+    try {
+      await api(`/channels/${c.id}`, { method: 'DELETE' });
+      if (chan.tuned === c.id) chan.leave();
+      location.hash = '#/channels';
+    } catch (err) { fail(err); }
+  });
 }
 
 // ---------- internet radio ----------
@@ -1053,6 +1294,12 @@ const views = {
   async speakers() {
     const a = await api('/airplay');
     return { html: speakersHtml(a), after: bindSpeakers };
+  },
+
+  async channels(arg) {
+    if (arg) return channelForm(arg);
+    const [list, suggestions] = await Promise.all([api('/channels'), api('/channels/suggestions')]);
+    return { html: channelsHtml(list, suggestions), after: () => bindChannels(suggestions) };
   },
 
   async radio() {
@@ -1366,4 +1613,5 @@ cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ dj: true }
 if (cfg.dj) connectEvents();
 outEl.hidden = !cfg.airplay;
 route();
+if (chan.tuned && cfg.dj) { channelChanged(); chan.peek(); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

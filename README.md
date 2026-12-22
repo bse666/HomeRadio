@@ -27,6 +27,9 @@ andere Geräte den Server erreichen (oder `HOMERADIO_BASE_URL` setzen).
 **HomePod:** Die Seite auf dem iPhone öffnen (am besten „Zum Home-Bildschirm“), abspielen und im
 Kontrollzentrum den HomePod als Ausgabe wählen.
 
+**Sender (Beta):** Im Tab „Sender“ einen Vorschlag antippen oder einen eigenen Sender anlegen. Alle Geräte auf
+einem Sender spielen dieselbe Stelle. Hängt ein Gerät hörbar nach (Bluetooth, AirPlay), hilft dort „Versatz auf diesem Gerät“.
+
 Es gibt kein Login: den Port nur im Heimnetz freigeben.
 
 ## Entwicklung

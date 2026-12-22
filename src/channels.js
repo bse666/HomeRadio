@@ -1,6 +1,7 @@
 // Channels: every device on a channel hears the same moment. The server keeps the clock and a program
 // (which track starts when); the browsers play the files themselves and stay in step (public/sync.js).
-// As in HomeTV nothing runs while nobody listens: the program is only extended when a client asks for it.
+// As in HomeTV the clock goes on while nobody listens, but no work is done: the program is only
+// extended when a client asks for it, and files are only prepared for channels somebody plays.
 import { EventEmitter } from 'node:events';
 import { transitionFit } from './transitions.js';
 
@@ -10,6 +11,9 @@ const MIN_UPCOMING = 3;
 const RESUME_GAP_MS = 60 * 60_000;         // idle for longer: start somewhere in a new track
 const LISTENER_MS = 45_000;                // a client counts as listening this long after its last request
 const HOUR = 3600_000;
+// best known length: exact from the prepared file, from the analysis, from the tags, or guessed from the
+// size (VBR MP3s without a header have none) until the file is prepared, which happens before it airs
+const DURATION = 'COALESCE(m.duration, an.duration, t.duration, t.size * 8 / 192000.0)';
 
 export class ChannelError extends Error {
   constructor(message, status = 400) {
@@ -107,7 +111,7 @@ export class Channels extends EventEmitter {
 
   /** Tracks that fit the settings, in library order, with what the picking needs. */
   pool(config) {
-    const where = ['COALESCE(m.duration, an.duration, t.duration) > 1'];
+    const where = [`${DURATION} > 1`];
     const args = [];
     const any = (col, values) => {
       if (!values.length) return;
@@ -118,7 +122,7 @@ export class Channels extends EventEmitter {
     any('t.artist', config.artists);
     if (config.yearFrom) { where.push('t.year >= ?'); args.push(config.yearFrom); }
     if (config.yearTo) { where.push('t.year <= ?'); args.push(config.yearTo); }
-    return this.db.prepare(`SELECT t.id, t.artist, COALESCE(m.duration, an.duration, t.duration) AS duration,
+    return this.db.prepare(`SELECT t.id, t.artist, ${DURATION} AS duration,
         an.start_sec AS startSec, an.end_sec AS endSec, COALESCE(t.tag_bpm, an.bpm) AS bpm, t.tag_key AS key,
         an.intro_db AS introDb, an.outro_db AS outroDb
       FROM tracks t JOIN albums a ON a.id = t.album_id
@@ -295,12 +299,9 @@ export class Channels extends EventEmitter {
     return seen.size;
   }
 
-  /** Channels for the overview. Idle channels are not touched: without listeners nothing is planned. */
+  /** All channels with what is on right now, listened to or not. */
   overview() {
-    return this.list().map((c) => {
-      const listeners = this.listeners(c.id);
-      return { ...c, listeners, current: listeners ? this.program(c.id).current : null };
-    });
+    return this.list().map((c) => ({ ...c, listeners: this.listeners(c.id), current: this.program(c.id).current }));
   }
 
   /** Moves everything after a slot so that it follows without a gap. */

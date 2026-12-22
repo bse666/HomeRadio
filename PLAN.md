@@ -54,6 +54,7 @@ self-hosted auf dem Heimserver, mobil als PWA.
 | `HOMERADIO_FOLDER_GENRE` | `true` | Ohne Genre-Tag den obersten Ordner unter `/music` als Genre nehmen |
 | `HOMERADIO_ANALYSIS` | `true` | Audio-Analyse für Übergänge im Hintergrund (ffmpeg) |
 | `HOMERADIO_RADIO_ARTWORK` | `true` | Cover für Radio-Titel online suchen (iTunes, MusicBrainz/Cover Art Archive); `false` = nur eigene Bibliothek |
+| `HOMERADIO_CACHE_MB` | `2048` | Platz für vorbereitete Sender-Dateien in `/data/cache`, älteste werden gelöscht |
 | `HOMERADIO_ANALYSIS_LOAD` | `50` | Anteil der Zeit (%), den die Analyse arbeiten darf; dazwischen ruht sie (ffmpeg mit einem Thread, `nice 19`) |
 | `HOMERADIO_LANGUAGE` | `de` | Standardsprache der Oberfläche (`de`, `en`) |
 | `HOMERADIO_DJ_PIN` | *(leer)* | PIN für DJ-Pult und Einstellungen; leer = kein Schutz |
@@ -74,10 +75,10 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
-## Umbau: Sender mit gemeinsamem Stand (geplant, 2026-12-22)
+## Umbau: Sender mit gemeinsamem Stand (seit 2026-12-22)
 
 Ziel (Sven): mehrere Sender wie in HomeTV, frei konfigurierbar. Alle Geräte auf einem Sender hören
-dieselbe Stelle, auch wenn jemand später einschaltet oder umschaltet. Noch nichts davon ist gebaut.
+dieselbe Stelle, auch wenn jemand später einschaltet oder umschaltet. **Stand: Phase 1 (Testversion) ist gebaut**, der Rest ist geplant.
 
 ### Ergebnis der Prüfung
 
@@ -96,6 +97,10 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 
 - Folge: Der Browser springt in MP3s mit variabler Bitrate ungenau und meldet trotzdem die richtige Position.
   Sender liefern deshalb **sprunggenaue Dateien** aus, MP3s also verlustfrei umgepackt (`ffmpeg -c copy`).
+- Mit der gebauten Testversion (`test/browser/channel-sync.mjs`, zwei Chromium, zweites Gerät mit 10 ms Netzlatenz): ca. 3–5 ms,
+  auch nach Weiter, Titelwechsel und Pause; direkt nach dem Einschalten kurz bis 14 ms.
+- Die Uhr ist nur so genau wie das Netz: braucht der Hinweg viel länger oder kürzer als der Rückweg, bleibt bis zur halben Laufzeit als
+  fester Versatz (60 ms einseitige Latenz ergaben rund 40 ms; der Prototyp oben konnte das nicht sehen). Im Heimnetz sind das wenige ms.
 - Grenzen der Messung: ein Rechner, kein echtes Audiogerät, nur Chromium. Firefox, Safari/iPhone, echte
   Lautsprecher und MP3-in-MP4 auf Safari sind ungeprüft; das klärt die Testversion.
 
@@ -129,24 +134,31 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 
 ### Architektur
 
-- **`src/channels.js`**: Sender und Regeln. Tabelle `channels` (`id`, `number`, `name`, `type`, `config` als JSON, `enabled`).
+- **`src/channels.js`**: Sender und Regeln. Tabelle `channels` (`id`, `number`, `name`, `config` als JSON).
   Konfiguration in SQLite mit Formular, kein YAML (HomeTV nutzt `channels.yaml`, das wäre hier eine neue Abhängigkeit);
   Export/Import als JSON.
-- **`src/program.js`**: Programm je Sender in Tabelle `channel_slots` (`channel_id`, `track_id`, `starts_at`, `skip`,
-  `duration`, `source`, `requested_by`), mindestens 30 min im Voraus.
-  HomeTV berechnet das Programm allein aus der Uhr. Das übernehmen wir nicht ganz, weil Weiter, Wünsche und die
-  Auto-Warteschlange das Programm ändern. Sender laufen trotzdem „immer“: hört niemand zu, wird nichts berechnet;
-  beim Einschalten wird das Programm bis jetzt ergänzt, nach langer Pause mitten in einem Titel neu begonnen.
-  Titelwahl über `AutoQueue` und `transitions.js`, je Sender eigener Verlauf.
+- **Programm** (auch `src/channels.js`): je Sender in Tabelle `channel_slots` (`channel_id`, `track_id`, `starts_at`,
+  `duration`, `start_sec`), mindestens 30 min im Voraus.
+  HomeTV berechnet das Programm allein aus der Uhr. Das übernehmen wir nicht ganz, weil Weiter und Wünsche das Programm ändern.
+- **Ungenutzte Sender (Sven, 2026-12-22, wie HomeTV):** Die Sender-Uhr läuft immer weiter, Arbeit entsteht nur, solange jemand zuhört.
+  Ohne Zuhörer laufen weder Timer noch ffmpeg. Der erste Client steigt dort ein, wo der Sender jetzt wäre: bis 1 h Pause werden die
+  Titel dazwischen ergänzt, danach rückt „der Reihe nach“ rechnerisch um die vergangene Zeit weiter, „zufällig“ beginnt mitten in einem Titel.
+  Weitere Clients hören gleichzeitig dasselbe: **ein** Programm und **eine** vorbereitete Datei je Titel für alle. Jeder Browser lädt diese
+  Datei selbst; ein einziger gemeinsamer Live-Strom (Weg B) wäre nicht synchron. Ein Gerät zählt 45 s nach seiner letzten Meldung als Zuhörer.
+- Titelwahl: zufällig ohne Wiederholung in N Stunden und mit Künstler-Abstand, gute Übergänge (`transitions.js`) bevorzugt; oder der Reihe nach.
+  Je Sender eigener Verlauf. Unbekannte Längen (VBR-MP3 ohne Header) werden geschätzt und korrigiert, sobald die Datei vorbereitet ist.
 - **`src/media-cache.js`**: sprunggenaue Fassung je Titel in `/data/cache` (Größe begrenzt, älteste zuerst gelöscht), nächster Titel wird
   vorab erzeugt. MP3 wird umgepackt; kann der Browser das nicht, AAC. FLAC und M4A unverändert.
+  Umpacken dauert unter 1 s; AAC muss neu kodiert werden, dort startet der erste Titel erst nach einigen Sekunden.
 - **`public/sync.js`** (reine Logik, getestet): Uhr-Abgleich über `GET /api/time` (8 Messungen, die schnellste zählt, jede Minute
-  erneut). Alle 250 ms Soll/Ist vergleichen: unter 8 ms nichts, bis 250 ms Tempo höchstens ±1 %, darüber springen.
+  erneut). Alle 250 ms Soll/Ist vergleichen: unter 5 ms nichts, bis 250 ms Tempo höchstens ±1 %, darüber springen.
+- **`public/channel-player.js`**: zwei `<audio>`-Elemente im Wechsel, startet den nächsten Titel vorab geladen auf die Millisekunde und lernt dabei
+  die Startverzögerung des Geräts. Ohne Web Audio, deshalb zeigt die Visualisierung auf Sendern eine simulierte Animation.
 - **Verteilung**: vorhandene Server-Sent Events, kein WebSocket nötig, weil das Programm im Voraus bekannt ist. Das spielende
   Gerät behält seinen Event-Strom auch im Hintergrund, alle anderen versteckten Tabs schließen ihn wie bisher (`public/live.js`).
 - **Überblenden** wird Teil des Programms (Sekunden je Sender), sonst laufen Geräte beim Wechsel auseinander.
 - **API**: `GET|POST /api/channels`, `PUT|DELETE /api/channels/:id`, `POST /api/channels/preview`, `GET /api/channels/:id/program`,
-  `GET /api/channels/:id/now`, `POST /api/channels/:id/{skip,add}`, `GET /api/time`, `GET /api/tracks/:id/exact`.
+  `GET /api/channels/suggestions`, `GET /api/channels/:id/now`, `POST /api/channels/:id/{skip,leave}`, `GET /api/time`, `GET /api/tracks/:id/exact`.
 
 ### Sender konfigurieren (Vorbild HomeTV)
 
@@ -166,19 +178,19 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 
 ### Cover weitergeben
 
-- [PR 21](https://github.com/bse666/homeradio/pull/21) (offen) ergänzt `GET /api/radio/:id/now`: Titel und Cover eines Radiosenders für
-  Clients, die den Strom selbst abspielen, ohne HomeRadio umzuschalten. Zuerst mergen, der Umbau baut darauf auf.
-- `GET /api/channels/:id/now` liefert dasselbe für jeden Sendertyp: `title`, `artist`, `album`, `cover`, `startedAt`, `endsAt`,
+- [PR 21](https://github.com/bse666/homeradio/pull/21) ergänzte `GET /api/radio/:id/now`: Titel und Cover eines Radiosenders für
+  Clients, die den Strom selbst abspielen, ohne HomeRadio umzuschalten.
+- `GET /api/channels/:id/now` (gebaut für eigene Musik) liefert dasselbe für Sender: `title`, `artist`, `album`, `cover`, `startedAt`, `endsAt`,
   `next`, `channel` (Name, Logo). Cover als vollständige Adresse aus der Adress-Logik, damit fremde Clients sie direkt laden können.
 - Titel und Cover werden je Sender einmal ermittelt und an alle verteilt (heute getrennt: Snapshot der Warteschlange und PR 21).
 - In HomeTV (`main`) gibt es noch keinen Code für HomeRadio. Ein Musiksender dort würde diesen Endpunkt nutzen.
 
 ### Phasen
 
-1. **Testversion (0.10.0-beta)**: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
+1. **Testversion (0.10.0-beta)**, gebaut: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
    Künstler, Jahre, Reihenfolge), Einschalten/Umschalten/Pause, gemeinsames Weiter, Synchronanzeige (Abweichung in ms), Regler „Versatz“,
    Cover über `/now`. Warteschlange, DJ-Pult, Radio und AirPlay bleiben unverändert daneben. Titelwechsel ohne Überblenden.
-   - Fertig, wenn: zwei Browser in der CI unter 50 ms auseinanderliegen, auch nach Umschalten und Weiter; auf Svens Geräten
+   - Die CI prüft: zwei Browser liegen unter 50 ms auseinander, auch nach Weiter und Pause. Offen: auf Svens Geräten
      30 min ohne hörbares Auseinanderlaufen, inklusive gesperrtem iPhone.
 2. **Volle Konfiguration**: verschachtelte Regeln, Zeitblöcke, Vorlagen, Gewichtung, Vorschau, Programmübersicht, Überblenden im Programm.
    DJ-Pult und Party je Sender, die heutige Warteschlange wird ein Sender vom Typ `dj`.
