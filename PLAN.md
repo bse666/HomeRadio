@@ -70,7 +70,7 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `GET /api/stats`, `/api/genres`, `/api/artists?genre=`, `/api/albums?genre=&artist=`, `/api/albums/:id`,
 `/api/albums/:id/cover`, `/api/tracks?genre=&artist=&shuffle=1&limit=`, `/api/search?q=`,
 `/api/tracks/:id/stream` (Range), `GET|PUT /api/address`, `GET|POST /api/scan`, `/playlist.m3u?genre=&shuffle=1`,
-`GET /api/config`, `GET /api/version`, `GET /api/airplay`, `POST /api/airplay/{start,stop,play,pause}`, `PUT /api/airplay/speakers/:id`, `PUT /api/airplay/settings`, `GET|POST /api/radio`, `GET /api/radio/search`, `POST /api/radio/:id/play`, `POST /api/radio/stop`, `GET /api/radio/:id/stream`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
+`GET /api/config`, `GET /api/version`, `GET /api/airplay`, `POST /api/airplay/{start,stop,play,pause}`, `PUT /api/airplay/speakers/:id`, `PUT /api/airplay/settings`, `GET|POST /api/radio`, `GET /api/radio/search`, `POST /api/radio/:id/play`, `POST /api/radio/stop`, `GET /api/radio/:id/stream`, `GET /api/radio/:id/now`, `GET /api/queue`, `GET /api/events` (SSE), `POST /api/queue/{play,add,next,prev,clear}`,
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
