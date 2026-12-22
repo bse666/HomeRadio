@@ -38,6 +38,8 @@ services:
       HOMERADIO_ANALYSIS: ${HOMERADIO_ANALYSIS:-true}
       # Anteil der Zeit in %, den die Analyse arbeiten darf (schont die CPU beim ersten Durchlauf)
       HOMERADIO_ANALYSIS_LOAD: ${HOMERADIO_ANALYSIS_LOAD:-50}
+      # Platz in MB für vorbereitete Sender-Dateien in /data/cache, die ältesten werden gelöscht
+      HOMERADIO_CACHE_MB: ${HOMERADIO_CACHE_MB:-2048}
       # Cover für Radio-Titel online suchen (sendet nur Künstler und Titel); false = nur eigene Bibliothek
       HOMERADIO_RADIO_ARTWORK: ${HOMERADIO_RADIO_ARTWORK:-true}
       # Minuten zwischen automatischen Scans der Musik, 0 = nur beim Start

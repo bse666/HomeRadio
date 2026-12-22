@@ -96,6 +96,30 @@ CREATE TABLE IF NOT EXISTS radio_artwork (
   expires_at INTEGER
 );
 
+-- Channels with one shared program for all devices (src/channels.js)
+CREATE TABLE IF NOT EXISTS channels (
+  id     INTEGER PRIMARY KEY,
+  number INTEGER NOT NULL UNIQUE,
+  name   TEXT NOT NULL,
+  config TEXT NOT NULL -- JSON, see CHANNEL_DEFAULTS
+);
+CREATE TABLE IF NOT EXISTS channel_slots (
+  id         INTEGER PRIMARY KEY,
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  track_id   INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  starts_at  INTEGER NOT NULL, -- unix ms
+  duration   INTEGER NOT NULL, -- ms on air
+  start_sec  REAL NOT NULL DEFAULT 0 -- position in the file at starts_at
+);
+CREATE INDEX IF NOT EXISTS channel_slots_time ON channel_slots(channel_id, starts_at);
+
+-- exact track lengths, known once src/media-cache.js made a file; mtime ties them to the file version
+CREATE TABLE IF NOT EXISTS track_durations (
+  track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  mtime    REAL NOT NULL,
+  duration REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

@@ -423,3 +423,34 @@ body.vis-open { overflow: hidden; }
   .vis[data-mode="particles"] .vis-meta { bottom: calc(env(safe-area-inset-bottom) + 160px); }
 }
 @media (prefers-reduced-motion: reduce) { .vis-cover { transition: none; } }
+
+/* ----- channels ----- */
+.section-head.first { margin-top: 0; }
+.section-head h1 { margin: 0; }
+.ch-no {
+  flex: none; width: 52px; height: 52px; border-radius: 10px; display: grid; place-items: center;
+  color: #fff; font-weight: 800; font-size: 1.25rem; /* always on the dark gradients from app.js (hueBg) */
+}
+.ch-name { font-weight: 600; }
+.channel.current .ch-name { color: var(--accent); }
+.channel.playing .ch-no { outline: 3px solid var(--accent); outline-offset: 2px; }
+.channel .row-actions .icon-btn { padding: 0; display: grid; color: var(--text); }
+.ch-sync { font-weight: 600; font-variant-numeric: tabular-nums; margin: 12px 0; }
+.ch-trim { margin: 12px 0; }
+.ch-trim summary { cursor: pointer; font-weight: 600; }
+.trim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.trim-row input { flex: 1; min-width: 180px; max-width: 420px; accent-color: var(--accent); }
+.trim-row output { min-width: 5em; font-variant-numeric: tabular-nums; }
+.channel-form { max-width: 640px; }
+.channel-form label.text { display: grid; gap: 6px; margin: 12px 0; }
+.channel-form label.text input, .channel-form .filter {
+  width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit;
+}
+.channel-form #genre-chips { max-height: 260px; overflow-y: auto; }
+.ch-preview { font-weight: 600; min-height: 1.45em; }
+.btn.sure { background: #a4161a; color: #fff; border-color: #a4161a; }
+/* no seeking on a channel: the bar only shows where it is */
+.player.on-channel .seek { pointer-events: none; }
+.player.on-channel #btn-prev, .player.on-channel ~ .vis #vis-prev { display: none; }
+.channel-form input::placeholder { color: var(--muted); opacity: 1; }
+.channel-form .chip.check { margin: 0; }

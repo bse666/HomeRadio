@@ -22,6 +22,21 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Two real browsers on one channel have to play the same moment
+  channel-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: node --disable-warning=ExperimentalWarning test/browser/channel-sync.mjs
+
   # Builds the image on pull requests too (amd64 only, not pushed), so a broken Dockerfile shows up before merging
   image-check:
     needs: test

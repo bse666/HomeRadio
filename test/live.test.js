@@ -64,3 +64,17 @@ test('hidden tabs only poll while they play the audio', async () => {
   assert.equal(fetches, 1);
   assert.deepEqual(states, ['poll']);
 });
+
+test('a hidden tab that plays a channel keeps its stream and gets named events', () => {
+  const f = fakes();
+  let playing = true;
+  const programs = [];
+  createLiveConnection({ ...f, onState: () => {}, events: { program: (p) => programs.push(p.id) }, keepOpen: () => playing });
+  f.doc.set('hidden');
+  assert.equal(f.open().length, 1);
+  f.sources[0].handlers.program({ data: '{"id":7}' });
+  assert.deepEqual(programs, [7]);
+  playing = false;
+  f.doc.set('hidden');
+  assert.equal(f.open().length, 0);
+});

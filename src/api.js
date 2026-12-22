@@ -47,7 +47,7 @@ const ids = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : 
 const m3uSafe = (v) => String(v ?? '').replace(/[\r\n]/g, ' ');
 
 export function createApi({ db, scanner, analyzer = null, coverDir, addresses, queue, language = 'de', auth = new DjAuth(), version = appVersion(),
-  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null, search = new LibrarySearch(db), artwork = null }) {
+  radio = new Radio(db, { userAgent: `HomeRadio/${version}` }), airplay = null, search = new LibrarySearch(db), artwork = null, media, channels }) {
   const json = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -119,7 +119,10 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
       send();
       const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
       queue.on('change', send);
-      req.on('close', () => { clearInterval(ping); queue.off('change', send); });
+      // a channel's program changed (skip, new settings): every device on it needs to know at once
+      const sendProgram = (id) => res.write(`event: program\ndata: ${JSON.stringify(channels.program(id))}\n\n`);
+      channels.on('change', sendProgram);
+      req.on('close', () => { clearInterval(ping); queue.off('change', send); channels.off('change', sendProgram); });
     }],
     ['POST', /^\/api\/queue\/play$/, async (req, res) => {
       const b = await readJson(req);
@@ -151,6 +154,43 @@ export function createApi({ db, scanner, analyzer = null, coverDir, addresses, q
     ['POST', /^\/api\/queue\/(\d+)\/approve$/, (req, res, url, [, id]) => { queue.approve(Number(id)); json(res, 200, queue.snapshot()); }],
     ['POST', /^\/api\/queue\/(\d+)\/reject$/, (req, res, url, [, id]) => { queue.reject(Number(id)); json(res, 200, queue.snapshot()); }],
     ['DELETE', /^\/api\/queue\/(\d+)$/, (req, res, url, [, id]) => { queue.remove(Number(id)); json(res, 200, queue.snapshot()); }],
+    // ----- channels: one shared program for all devices -----
+    ['GET', /^\/api\/time$/, (req, res) => json(res, 200, { now: Date.now() })],
+    ['GET', /^\/api\/channels$/, (req, res) => json(res, 200, channels.overview())],
+    ['POST', /^\/api\/channels$/, async (req, res) => json(res, 201, channels.create(await readJson(req)))],
+    ['GET', /^\/api\/channels\/suggestions$/, (req, res) => json(res, 200, channels.suggestions())],
+    ['POST', /^\/api\/channels\/preview$/, async (req, res) => json(res, 200, channels.preview(await readJson(req)))],
+    ['PUT', /^\/api\/channels\/(\d+)$/, async (req, res, url, [, id]) => json(res, 200, channels.update(id, await readJson(req)))],
+    ['DELETE', /^\/api\/channels\/(\d+)$/, (req, res, url, [, id]) => { channels.remove(id); json(res, 200, channels.overview()); }],
+    // asked by playing devices now and then; counts them as listeners and prepares the next files
+    ['GET', /^\/api\/channels\/(\d+)\/program$/, (req, res, url, [, id]) => {
+      json(res, 200, channels.tuneIn(id, url.searchParams.get('client'), url.searchParams.get('format') || ''));
+    }],
+    ['POST', /^\/api\/channels\/(\d+)\/leave$/, async (req, res, url, [, id]) => {
+      channels.tuneOut(id, (await readJson(req, 1024)).client);
+      json(res, 200, { ok: true });
+    }],
+    ['POST', /^\/api\/channels\/(\d+)\/skip$/, async (req, res, url, [, id]) => {
+      const skipped = channels.skip(id, (await readJson(req, 1024)).from ?? null);
+      json(res, 200, { skipped, program: channels.program(id) });
+    }],
+    // what is on, for other clients such as HomeTV: full cover addresses, like /api/radio/:id/now
+    ['GET', /^\/api\/channels\/(\d+)\/now$/, (req, res, url, [, id]) => {
+      const p = channels.program(id);
+      const { baseUrl } = addresses.resolve(req.headers);
+      const show = (s) => s && {
+        title: s.track.title, artist: s.track.artist, album: s.track.album,
+        cover: s.track.hasCover ? `${baseUrl}/api/albums/${s.track.albumId}/cover` : null,
+        startedAt: s.startsAt, endsAt: s.startsAt + s.duration,
+      };
+      json(res, 200, { channel: { id: p.id, number: p.number, name: p.name }, ...(show(p.current) ?? { title: null, cover: null }), next: show(p.upcoming[0]) ?? null });
+    }],
+    ['GET', /^\/api\/tracks\/(\d+)\/exact$/, async (req, res, url, [, id]) => {
+      const f = await media.get(id, url.searchParams.get('format') || '');
+      if (!f) return json(res, 404, { error: 'Track not found' });
+      sendFile(req, res, f.path, { type: f.type, cache: 'private, max-age=3600' });
+    }],
+
     // ----- internet radio -----
     ['GET', /^\/api\/radio$/, (req, res) => json(res, 200, radio.list())],
     ['POST', /^\/api\/radio$/, async (req, res) => json(res, 201, await radio.add(await readJson(req, 8192)))],

@@ -14,19 +14,22 @@ import { OwnTone } from './owntone.js';
 import { AirPlayZone } from './airplay.js';
 import { Radio } from './radio.js';
 import { RadioArtwork } from './artwork.js';
+import { Channels } from './channels.js';
+import { MediaCache } from './media-cache.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createServer({
   db, scanner, coverDir, addresses = new AddressBook(null), queue = new PlayQueue(db), language = 'de',
   auth = new DjAuth(), analyzer = null, publicDir = PUBLIC_DIR, radio, airplay = null, artwork = null,
+  media = new MediaCache(db), channels = new Channels(db, { media }),
 }) {
   if (artwork) queue.artwork = artwork;
   if (airplay) {
     queue.airplayState = () => airplay.state();
     airplay.on('state', () => queue.touch());
   }
-  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth, airplay, artwork, ...(radio ? { radio } : {}) });
+  const api = createApi({ db, scanner, analyzer, coverDir, addresses, queue, language, auth, airplay, artwork, media, channels, ...(radio ? { radio } : {}) });
   return http.createServer((req, res) => {
     let url;
     try {
@@ -71,6 +74,7 @@ export function main() {
     userAgent: `HomeRadio/${appVersion()} ( https://github.com/bse666/homeradio )`,
     log: (m) => console.log(`[artwork] ${m}`),
   });
+  const media = new MediaCache(db, { dir: config.cacheDir, maxBytes: config.cacheBytes, ffmpeg: config.ffmpeg, log: (m) => console.log(`[cache] ${m}`) });
   let airplay = null;
   if (config.owntoneUrl) {
     const saved = (() => { try { return JSON.parse(db.prepare("SELECT value FROM kv WHERE key = 'airplay'").get()?.value ?? '{}'); } catch { return {}; } })();
@@ -83,7 +87,7 @@ export function main() {
   }
   const server = createServer({
     db, scanner, analyzer, coverDir: config.coverDir, addresses, language: config.language, auth: new DjAuth(config.djPin),
-    queue, radio, airplay, artwork,
+    queue, radio, airplay, artwork, media,
   });
   server.listen(config.port, config.host, () => {
     console.log(`HomeRadio ${appVersion()} listening on ${config.host}:${config.port} (music: ${config.musicDir})`);
