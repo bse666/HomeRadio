@@ -33,8 +33,10 @@ self-hosted auf dem Heimserver, mobil als PWA.
   (Version `main-<commit>`), Git-Tag `v0.5.0` → `v0.5.0`, `0.5.0`, `0.5` und `latest`. Die Version wird
   als Build-Argument `HOMERADIO_VERSION` eingebaut (`src/version.js`, sonst `package.json`) und steht in
   den Einstellungen, unter `GET /api/version` und im Startlog. Die Compose-Datei nutzt einen festen Tag
-  (`HOMERADIO_TAG`, Standard die aktuelle Version). Release: `package.json` und Compose-Standard anheben,
-  mergen, dann Tag `vX.Y.Z` auf `main` setzen. TrueNAS zeigt bei YAML-Apps keine eigene Version an,
+  (`HOMERADIO_TAG`, Standard die aktuelle Version). Release: `package.json` und Compose-Standard anheben
+  und mergen. Gibt es zur Version auf `main` noch keinen Tag, baut die CI das Image mit den Versions-Tags und legt danach
+  Tag `vX.Y.Z` und GitHub-Release an (Jobs `release-check`, `image`, `release`). Von Hand gesetzte Tags `v*` bauen weiterhin
+  ein Image. Nur reine `X.Y.Z`-Versionen werden automatisch veröffentlicht. TrueNAS zeigt bei YAML-Apps keine eigene Version an,
   nur den Image-Tag.
   Einzige Compose-Datei: `docker-compose.truenas.yml` (läuft auch mit `docker compose`).
 

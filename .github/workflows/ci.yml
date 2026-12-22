@@ -10,6 +10,10 @@ permissions:
   contents: read
   packages: write
 
+# Pushes to one ref run one after the other, so two quick merges cannot release the same version twice
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -110,10 +114,38 @@ jobs:
         if: always()
         run: docker logs homeradio-owntone 2>&1 | tail -60 || true
 
-  image:
+  # A version in package.json without a matching git tag means: this push to main is a release
+  release-check:
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          tag="v$(jq -r .version package.json)"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning::$tag is not a plain X.Y.Z version, no release"
+            exit 0
+          fi
+          # exit code 2 = tag not found; anything else but 0 is a real error
+          code=0
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" || code=$?
+          case $code in
+            0) echo "$tag already exists, no release" ;;
+            2) echo "$tag is new"; echo "tag=$tag" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+
+  image:
+    needs: [test, release-check]
+    # release-check is skipped for tags pushed by hand; the image is still built then
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.test.result == 'success' && needs.release-check.result != 'failure' }}
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.release-check.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -127,16 +159,18 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
-          # main -> latest; tag v0.5.0 -> v0.5.0, 0.5.0, 0.5 and latest
+          # main -> latest; release or tag v0.5.0 -> v0.5.0, 0.5.0, 0.5 and latest
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern=v{{version}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.RELEASE_TAG }}
             type=sha
       - id: version
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="main-${GITHUB_SHA::7}"; fi
+          if [ -n "$RELEASE_TAG" ]; then v="${RELEASE_TAG#v}"
+          elif [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"
+          else v="main-${GITHUB_SHA::7}"; fi
           echo "value=$v" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
@@ -146,3 +180,23 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # Runs after the image, so a release never points to an image that does not exist.
+  # A tag created with GITHUB_TOKEN starts no other workflow, so nothing is built twice.
+  release:
+    needs: [release-check, image]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.release-check.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-check.outputs.tag }}
+    steps:
+      - run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG was released by hand in the meantime"
+            exit 0
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes --latest
