@@ -186,11 +186,11 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 4. **Lautsprecher und Extras**: die AirPlay-Zone wählt einen Sender (ersetzt die frühere Idee „Zonen mit eigener Warteschlange“),
    Jingles, Podcasts als Zeitblock, Playlist-Links für fremde Player (nicht synchron).
 
-### Offene Entscheidungen
+### Entscheidungen
 
-- Wer darf auf einem Sender weiterschalten? Vorschlag: je Sender einstellbar, Standard „alle mit DJ-Rechten“.
-- Umfang der Testversion wie in Phase 1?
-- Später (Phase 2): Spielt ein angetipptes Album nur auf dem eigenen Gerät oder auf dem laufenden Sender? Bis dahin wie heute.
+- Entschieden (Sven, 2026-12-22): Weiterschalten ist je Sender einstellbar, Standard „alle mit DJ-Rechten“.
+- Offen: Umfang der Testversion wie in Phase 1?
+- Offen, erst für Phase 2: Spielt ein angetipptes Album nur auf dem eigenen Gerät oder auf dem laufenden Sender? Bis dahin wie heute.
 
 ## Feature-Plan
 
