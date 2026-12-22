@@ -74,6 +74,124 @@ und später für AirPlay/OwnTone und Podcast-Links.
 `POST /api/queue/:id/{move,play,approve,reject}`, `DELETE /api/queue/:id`, `PUT /api/queue/auto`, `PUT /api/party`,
 `POST /api/login`, Gäste: `GET /api/guest/state`, `GET /api/guest/search?q=`, `POST /api/guest/wish`, `GET /api/party/qr.svg`.
 
+## Umbau: Sender mit gemeinsamem Stand (geplant, 2026-12-22)
+
+Ziel (Sven): mehrere Sender wie in HomeTV, frei konfigurierbar. Alle Geräte auf einem Sender hören
+dieselbe Stelle, auch wenn jemand später einschaltet oder umschaltet. Noch nichts davon ist gebaut.
+
+### Ergebnis der Prüfung
+
+**Ja, das geht im Browser** für Sender aus der eigenen Musik. Der Server gibt nur Uhr und Programm vor,
+jeder Browser spielt die Datei selbst und regelt sich auf die Sender-Uhr ein.
+
+Prototyp (Wegwerf-Code, zwei getrennte Chromium-Instanzen, die zweite schaltet 4 s später zu und hat 60 ms mehr
+Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
+
+| Datei | Abstand zwischen den Geräten |
+|---|---|
+| MP3 mit fester Bitrate | ca. 3 ms |
+| MP3 mit variabler Bitrate, unverändert | **77–179 ms**, dazu rund 0,1–0,3 s neben der Sender-Uhr |
+| dieselbe MP3, ohne Neukodierung in einen MP4-Container umgepackt | ca. 5 ms |
+| FLAC / AAC (`.m4a`) / Opus | ca. 1 / 2 / 13 ms |
+
+- Folge: Der Browser springt in MP3s mit variabler Bitrate ungenau und meldet trotzdem die richtige Position.
+  Sender liefern deshalb **sprunggenaue Dateien** aus, MP3s also verlustfrei umgepackt (`ffmpeg -c copy`).
+- Grenzen der Messung: ein Rechner, kein echtes Audiogerät, nur Chromium. Firefox, Safari/iPhone, echte
+  Lautsprecher und MP3-in-MP4 auf Safari sind ungeprüft; das klärt die Testversion.
+
+**Was beim Drücken passiert**
+
+| Aktion | Wirkung |
+|---|---|
+| Play / Sender wechseln | Gerät steigt an der aktuellen Stelle ein. Andere Geräte merken nichts. |
+| Pause / Stopp | Nur dieses Gerät ist still, der Sender läuft weiter. Play steigt wieder live ein. |
+| Weiter, Wunsch, Titel einreihen | Ändert das Programm für **alle** auf dem Sender. Gilt mit ca. 1,5 s Vorlauf, damit alle gleichzeitig wechseln. Wer das darf, ist je Sender einstellbar. |
+| Spulen | Auf Sendern nicht möglich. |
+
+**Grenzen**
+- iPhone/iPad: Ton über das normale `<audio>`-Element, weil Web Audio dort im Hintergrund wiederholt ausgesetzt hat
+  ([WebKit 261554](https://bugs.webkit.org/show_bug.cgi?id=261554), [237878](https://bugs.webkit.org/show_bug.cgi?id=237878)).
+  Mit gesperrtem Bildschirm kann das Nachregeln pausieren; beim Entsperren und Titelwechsel wird neu abgeglichen.
+- Bluetooth und AirPlay verzögern hinter dem Browser, das kann er nicht zuverlässig messen. Dafür gibt es je Gerät
+  einen Regler „Versatz“ (ms).
+- Das Niveau fester Multiroom-Systeme (Snapcast nennt [unter 0,2 ms](https://github.com/badaix/snapcast)) erreichen wir
+  nicht. Ob es im selben Raum reicht, muss man hören; für verschiedene Räume sollte es genügen.
+- **Internetradio** hat keine gemeinsame Position: jede Verbindung puffert anders. Dafür braucht es Phase 3.
+
+### Verglichene Wege
+
+| Weg | Bewertung |
+|---|---|
+| **A. Sender-Uhr + Dateien, Browser regelt nach** | **Empfohlen.** Kaum Serverlast, `<audio>` auf dem iPhone, Überblenden bleibt möglich. |
+| B. Ein Icecast-artiger Strom je Sender | Einfach, aber jedes Gerät puffert anders: keine Synchronität. |
+| C. HLS mit Zeitstempeln (`EXT-X-PROGRAM-DATE-TIME`) | Gut für Internetradio (Phase 3): Safari kennt [`getStartDate()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/getStartDate), sonst hls.js. Mehrere Sekunden Verzögerung, ffmpeg je laufendem Sender. |
+| D. Snapcast / PCM über WebSocket + Web Audio | Am genauesten, aber Web Audio auf dem iPhone, zusätzlicher Dienst, mehr Bandbreite. Nur falls A nicht reicht. |
+
+### Architektur
+
+- **`src/channels.js`**: Sender und Regeln. Tabelle `channels` (`id`, `number`, `name`, `type`, `config` als JSON, `enabled`).
+  Konfiguration in SQLite mit Formular, kein YAML (HomeTV nutzt `channels.yaml`, das wäre hier eine neue Abhängigkeit);
+  Export/Import als JSON.
+- **`src/program.js`**: Programm je Sender in Tabelle `channel_slots` (`channel_id`, `track_id`, `starts_at`, `skip`,
+  `duration`, `source`, `requested_by`), mindestens 30 min im Voraus.
+  HomeTV berechnet das Programm allein aus der Uhr. Das übernehmen wir nicht ganz, weil Weiter, Wünsche und die
+  Auto-Warteschlange das Programm ändern. Sender laufen trotzdem „immer“: hört niemand zu, wird nichts berechnet;
+  beim Einschalten wird das Programm bis jetzt ergänzt, nach langer Pause mitten in einem Titel neu begonnen.
+  Titelwahl über `AutoQueue` und `transitions.js`, je Sender eigener Verlauf.
+- **`src/media-cache.js`**: sprunggenaue Fassung je Titel in `/data/cache` (Größe begrenzt, älteste zuerst gelöscht), nächster Titel wird
+  vorab erzeugt. MP3 wird umgepackt; kann der Browser das nicht, AAC. FLAC und M4A unverändert.
+- **`public/sync.js`** (reine Logik, getestet): Uhr-Abgleich über `GET /api/time` (8 Messungen, die schnellste zählt, jede Minute
+  erneut). Alle 250 ms Soll/Ist vergleichen: unter 8 ms nichts, bis 250 ms Tempo höchstens ±1 %, darüber springen.
+- **Verteilung**: vorhandene Server-Sent Events, kein WebSocket nötig, weil das Programm im Voraus bekannt ist. Das spielende
+  Gerät behält seinen Event-Strom auch im Hintergrund, alle anderen versteckten Tabs schließen ihn wie bisher (`public/live.js`).
+- **Überblenden** wird Teil des Programms (Sekunden je Sender), sonst laufen Geräte beim Wechsel auseinander.
+- **API**: `GET|POST /api/channels`, `PUT|DELETE /api/channels/:id`, `POST /api/channels/preview`, `GET /api/channels/:id/program`,
+  `GET /api/channels/:id/now`, `POST /api/channels/:id/{skip,add}`, `GET /api/time`, `GET /api/tracks/:id/exact`.
+
+### Sender konfigurieren (Vorbild HomeTV)
+
+- Aus HomeTV: Nummer, Name, Gruppe; Regeln `include`/`exclude` mit `all`/`any`/`not`; Reihenfolge `shuffle`/`sequential`/`interleave`
+  (nach Künstler); keine Wiederholung in N Stunden, höchstens N Titel eines Künstlers am Stück; Gewichtung; Zeitblöcke
+  („abends Chillout“); Vorlagen; Live-Vorschau der passenden Titel; Programmübersicht; Playlist.
+- Regelfelder: Genre, Künstler, Album, Titel, Ordner, Jahr von/bis, Dauer, BPM, neu seit N Tagen.
+- Sendertypen: `library` (Regeln), `radio` (Internetradio, Phase 3), `dj` (heutige gemeinsame Warteschlange mit Wünschen, Phase 2).
+- Idents/Jingles entsprechen den `breaks` in HomeTV (Phase 4).
+
+### Vorschläge und Favoriten
+
+- Bleibt: gespeicherte Radiosender, Suche bei radio-browser.info, eigene Adressen.
+- Neu bei Radio: Favoriten mit Stern und eigener Reihenfolge; Vorschläge vor der ersten Suche (beliebt im eigenen Land, passend zu den
+  häufigsten Genres der Bibliothek), schon gespeicherte ausgeblendet.
+- Neu bei eigenen Sendern: Vorschläge aus der Bibliothek (Genres und Jahrzehnte mit genug Titeln), mit einem Tipp angelegt.
+
+### Cover weitergeben
+
+- [PR 21](https://github.com/bse666/homeradio/pull/21) (offen) ergänzt `GET /api/radio/:id/now`: Titel und Cover eines Radiosenders für
+  Clients, die den Strom selbst abspielen, ohne HomeRadio umzuschalten. Zuerst mergen, der Umbau baut darauf auf.
+- `GET /api/channels/:id/now` liefert dasselbe für jeden Sendertyp: `title`, `artist`, `album`, `cover`, `startedAt`, `endsAt`,
+  `next`, `channel` (Name, Logo). Cover als vollständige Adresse aus der Adress-Logik, damit fremde Clients sie direkt laden können.
+- Titel und Cover werden je Sender einmal ermittelt und an alle verteilt (heute getrennt: Snapshot der Warteschlange und PR 21).
+- In HomeTV (`main`) gibt es noch keinen Code für HomeRadio. Ein Musiksender dort würde diesen Endpunkt nutzen.
+
+### Phasen
+
+1. **Testversion (0.10.0-beta)**: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
+   Künstler, Jahre, Reihenfolge), Einschalten/Umschalten/Pause, gemeinsames Weiter, Synchronanzeige (Abweichung in ms), Regler „Versatz“,
+   Cover über `/now`. Warteschlange, DJ-Pult, Radio und AirPlay bleiben unverändert daneben. Titelwechsel ohne Überblenden.
+   - Fertig, wenn: zwei Browser in der CI unter 50 ms auseinanderliegen, auch nach Umschalten und Weiter; auf Svens Geräten
+     30 min ohne hörbares Auseinanderlaufen, inklusive gesperrtem iPhone.
+2. **Volle Konfiguration**: verschachtelte Regeln, Zeitblöcke, Vorlagen, Gewichtung, Vorschau, Programmübersicht, Überblenden im Programm.
+   DJ-Pult und Party je Sender, die heutige Warteschlange wird ein Sender vom Typ `dj`.
+3. **Radio synchron + Vorschläge**: ein Abruf je Radiosender für alle, HLS mit Zeitstempeln; Favoriten und Vorschläge.
+4. **Lautsprecher und Extras**: die AirPlay-Zone wählt einen Sender (ersetzt die frühere Idee „Zonen mit eigener Warteschlange“),
+   Jingles, Podcasts als Zeitblock, Playlist-Links für fremde Player (nicht synchron).
+
+### Offene Entscheidungen
+
+- Wer darf auf einem Sender weiterschalten? Vorschlag: je Sender einstellbar, Standard „alle mit DJ-Rechten“.
+- Umfang der Testversion wie in Phase 1?
+- Später (Phase 2): Spielt ein angetipptes Album nur auf dem eigenen Gerät oder auf dem laufenden Sender? Bis dahin wie heute.
+
 ## Feature-Plan
 
 ### Kern
@@ -180,14 +298,10 @@ Vorbild: [mpd_sima.cfg(5)](https://manpages.ubuntu.com/manpages/noble/man5/mpd_s
       (aus / normal / DJ-Mix) verschiebt das Gewicht bis 0,3/0,7. Fehlen Analysewerte, zählt nur die Ähnlichkeit.
 
 ### Zonen
-- [ ] Mehrere **Zonen** (z. B. Wohnzimmer, Küche, Party), jede mit eigener Warteschlange, eigener
-      Auto-Queue-Einstellung und eigenem Ausgabegerät; später je Zone ein HomePod (AirPlay vom Server).
-      Architektur: `zone_id` in `queue_items` und `kv`, `PlayQueue` pro Zone, SSE pro Zone
-      (`/api/events?zone=`), Zonenwahl in der Oberfläche, Wunschseite pro Zone (`/wish?zone=`).
+- Abgelöst durch den Umbau „Sender mit gemeinsamem Stand“ (oben): Räume wählen einen Sender, statt eigene Warteschlangen zu haben.
 
 ### HomeTV-artig
-- [ ] Echte Genre-„Sender“ mit festem Programm (alle hören dasselbe), Jingles/Ansagen dazwischen
-- [ ] Programmplan, z. B. morgens Podcasts, abends Chillout
+- [ ] Sender mit gemeinsamem Programm, Programmplan und Jingles: siehe „Umbau: Sender mit gemeinsamem Stand“
 
 ### Bedienung
 - [ ] Mehrere Nutzer mit eigenem Verlauf (auch für die Auto-Warteschlange) und Favoriten (derzeit kein Login, nur im Heimnetz freigeben)
