@@ -11,6 +11,8 @@ export function createLiveConnection({
   onState,
   onOpen = () => {},
   shouldPoll = () => false,
+  events = {},              // more named events: { name: handler(data) }
+  keepOpen = () => false,   // a hidden tab keeps its stream while this is true (it plays a channel)
   pollMs = 15_000,
   doc = globalThis.document,
   EventSourceImpl = globalThis.EventSource,
@@ -26,6 +28,7 @@ export function createLiveConnection({
     es = new EventSourceImpl(url);
     es.addEventListener('open', () => onOpen());
     es.addEventListener('queue', (e) => onState(JSON.parse(e.data), 'event'));
+    for (const [name, fn] of Object.entries(events)) es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   };
   const close = () => {
     es?.close();
@@ -38,7 +41,7 @@ export function createLiveConnection({
     } catch { /* offline for a moment */ }
   };
   const update = () => {
-    if (doc.visibilityState === 'hidden') {
+    if (doc.visibilityState === 'hidden' && !keepOpen()) {
       close();
       timer ??= setIntervalImpl(poll, pollMs);
     } else {

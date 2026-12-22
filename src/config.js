@@ -12,6 +12,9 @@ export function loadConfig(env = process.env) {
     dbFile: path.join(dataDir, 'homeradio.db'),
     coverDir: path.join(dataDir, 'covers'),
     artworkDir: path.join(dataDir, 'artwork'),
+    // seek-exact copies of tracks for channels, the oldest are removed above this size
+    cacheDir: path.join(dataDir, 'cache'),
+    cacheBytes: Math.max(100, Number(env.HOMERADIO_CACHE_MB) || 2048) * 1024 * 1024,
     // look up covers for radio titles online (iTunes, MusicBrainz); off = only the own library
     radioArtwork: !/^(0|false|no|off)$/i.test(env.HOMERADIO_RADIO_ARTWORK || ''),
     settingsFile: path.join(dataDir, 'settings.json'),

@@ -189,7 +189,7 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 ### Entscheidungen
 
 - Entschieden (Sven, 2026-12-22): Weiterschalten ist je Sender einstellbar, Standard „alle mit DJ-Rechten“.
-- Offen: Umfang der Testversion wie in Phase 1?
+- Entschieden (Sven, 2026-12-22): Testversion mit eigener Musik wie in Phase 1, Internetradio synchron später.
 - Offen, erst für Phase 2: Spielt ein angetipptes Album nur auf dem eigenen Gerät oder auf dem laufenden Sender? Bis dahin wie heute.
 
 ## Feature-Plan
