@@ -1,16 +1,23 @@
 // Plays a channel on this device, in step with every other device on it. Two audio elements take turns,
 // so the next track is loaded before it starts. The server only says what plays when (src/channels.js).
-import { clockOffset, correction, median, slotAfter, slotAt, targetPosition } from './sync.js';
+import { NEW_JUMPS, clockOffset, correction, median, slotAfter, slotAt, steadyOffset, targetPosition } from './sync.js';
 
 const TUNED_KEY = 'homeradio.channel';
 const TRIM_KEY = 'homeradio.channelTrim';
 const FORMAT_KEY = 'homeradio.channelFormat';
+const LAG_KEY = 'homeradio.channelLag';
 const TICK_MS = 250;
 const REFRESH_MS = 20_000;     // ask for the program: keeps us counted as listener and the plan filled
 const CLOCK_MS = 60_000;
 const PRELOAD_MS = 25_000;
 const SETTLE_TICKS = 4;        // after a jump or start: let the element settle before measuring
+const SAMPLES = 8;             // positions that make one measurement; a single reading is too noisy on phones
+const SAMPLES_NEW = 4;         // quicker right after tuning in
 export const TRIM_MAX = 1000;
+
+function savedLag() {
+  try { return JSON.parse(localStorage.getItem(LAG_KEY)) ?? {}; } catch { return {}; }
+}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -35,16 +42,19 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
   let offset = null;            // performance.now() + offset = server time
   let wallGap = 0;              // Date.now() - performance.now() at the last clock check
   let clockAt = -Infinity;
+  let clockRun = null;          // running clock check
   let refreshAt = -Infinity;
   let format = localStorage.getItem(FORMAT_KEY) || '';
   let timer = null;
   let starting = null;
-  // s an element needs until sound comes, learned while playing: after a jump, and for a loaded track
-  const lag = { jump: 0.06, start: 0.03 };
+  // s an element needs until sound comes, learned while playing and kept: after a jump, and for a loaded track
+  const lag = { jump: 0.06, start: 0.03, ...savedLag() };
   let learn = null;             // which of them the next measurement tells us about
   let errors = [];
   let settle = 0;
+  let settled = false;          // this track was in step once: let it run
   let jumps = 0;
+  let jumpAt = -Infinity;
   let measured = null;
   let unlocked = false;
   const loaded = [null, null];  // slot in each element
@@ -53,7 +63,13 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
   const now = () => performance.now() + offset + trim();
   const el = () => elements[active];
 
-  async function syncClock() {
+  /** Checks the clock; calls while a check is running share it. */
+  function syncClock() {
+    clockRun ??= checkClock().finally(() => { clockRun = null; });
+    return clockRun;
+  }
+
+  async function checkClock() {
     clockAt = performance.now();
     const samples = [];
     for (let i = 0; i < 8; i++) {
@@ -62,8 +78,11 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
       samples.push({ sent, received: performance.now(), server });
       await wait(20);
     }
-    offset = clockOffset(samples);
-    wallGap = Date.now() - performance.now();
+    const gap = Date.now() - performance.now();
+    const slept = Math.abs(gap - wallGap) > 100;
+    offset = steadyOffset(slept ? null : offset, clockOffset(samples));
+    wallGap = gap;
+    if (slept) resetMeasure();
   }
 
   async function refresh() {
@@ -104,8 +123,10 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
   function jump(slot) {
     el().currentTime = targetPosition(slot, now()) + lag.jump;
     learn = 'jump';
+    settled = false;
     el().playbackRate = 1;
     jumps++;
+    jumpAt = performance.now();
     resetMeasure();
   }
 
@@ -155,8 +176,9 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
         const old = active;
         play(elements[i]);
         active = i;
-        jumps = 0;
+        jumps = NEW_JUMPS; // a jump right after a track change would be heard
         learn = 'start';
+        settled = false;
         resetMeasure();
         setTimeout(() => { if (active === i) clear(old); }, Math.max(0, next.startsAt - now()));
         onChange();
@@ -166,23 +188,26 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
 
   function measure(slot) {
     const a = el();
-    if (a.paused || a.seeking || a.readyState < 3) return;
+    if (a.paused || a.seeking || a.readyState < 3) { errors = []; return; }
     if (settle > 0) { settle--; return; }
     errors.push(a.currentTime - targetPosition(slot, now()));
-    if (errors.length < 4) return;
-    errors = errors.slice(-4);
+    const need = jumps < NEW_JUMPS ? SAMPLES_NEW : SAMPLES;
+    if (errors.length < need) return;
+    errors = errors.slice(-need);
     const error = median(errors);
     measured = error * 1000;
-    const c = correction(error, { jumps });
+    const c = correction(error, { settled, rate: a.playbackRate, jumps, sinceJump: performance.now() - jumpAt });
     if (learn) { // it came too late or too early: aim better next time
       lag[learn] = Math.max(0, Math.min(0.5, lag[learn] - error * 0.8));
       learn = null;
+      localStorage.setItem(LAG_KEY, JSON.stringify(lag));
     }
     if (c.seek) {
       jump(slot);
     } else {
-      if (jumps < 3) jumps = 3; // in step now: from here on only creep
-      if (Math.abs(a.playbackRate - c.rate) > 0.0005) a.playbackRate = c.rate;
+      if (c.rate === 1) settled = true;
+      jumps = Math.max(jumps, NEW_JUMPS); // in step now: from here on only creep
+      if (Math.abs(a.playbackRate - c.rate) > 0.0005) { a.playbackRate = c.rate; resetMeasure(); }
     }
   }
 
@@ -192,6 +217,7 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
     // performance.now() can stand still while a phone sleeps; then our idea of the server time is wrong
     const slept = Math.abs(Date.now() - t - wallGap) > 100;
     if (slept || t - clockAt > CLOCK_MS) syncClock().catch(() => {});
+    if (slept) resetMeasure(); // correct nothing until the clock is right again
     if (slept || t - refreshAt > REFRESH_MS) refresh().catch(() => {});
     // the next track may already be playing a few ms before its slot begins
     const slot = slotAt(program, now());
@@ -305,6 +331,7 @@ export function createChannelPlayer({ elements, api, volume = () => 1, onChange 
       localStorage.setItem(TRIM_KEY, String(Math.max(-TRIM_MAX, Math.min(TRIM_MAX, Math.round(ms) || 0))));
       errors = [];
       jumps = 0;
+      settled = false;
     },
     setVolume() { for (const a of elements) a.volume = volume(); },
   };

@@ -11,6 +11,8 @@ import { tmpDir } from '../helpers.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const LIMIT_MS = 50;
+const MAX_SPEED_CHANGES = 8; // in about a minute with a skip and a track change
+const MAX_SEEKS = 2;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const root = tmpDir();
@@ -56,12 +58,28 @@ const record = async () => {
   }
 };
 
+/** Counts what can be heard as stutter: speed changes and jumps. noise (s) makes the reported position jitter, as on phones. */
+const watch = (noise) => {
+  window.speedChanges = [];
+  window.seeks = [];
+  const proto = HTMLMediaElement.prototype;
+  const rate = Object.getOwnPropertyDescriptor(proto, 'playbackRate');
+  const time = Object.getOwnPropertyDescriptor(proto, 'currentTime');
+  Object.defineProperty(proto, 'playbackRate', { ...rate, set(v) { if (v !== rate.get.call(this)) window.speedChanges.push(Date.now()); rate.set.call(this, v); } });
+  Object.defineProperty(proto, 'currentTime', {
+    ...time,
+    get() { return time.get.call(this) + (Math.random() - 0.5) * 2 * noise; },
+    set(v) { if (!this.paused) window.seeks.push(Date.now()); time.set.call(this, v); },
+  });
+};
+
 const browsers = [];
-async function device(latency) {
+async function device(latency, noise = 0) {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   browsers.push(browser);
   const page = await browser.newPage();
   page.on('pageerror', (e) => { console.error(e); process.exitCode = 1; });
+  await page.addInitScript(watch, noise);
   await page.goto(`${base}/#/channels`);
   if (latency) {
     const cdp = await page.context().newCDPSession(page);
@@ -84,7 +102,7 @@ function compare(label, a, b, from, to) {
 
 const one = await device(0);
 await wait(4000);
-const two = await device(Number(process.env.LATENCY ?? 10)); // tunes in later and over a slower network
+const two = await device(Number(process.env.LATENCY ?? 10), 0.015); // tunes in later and over a slower network
 await wait(5000);
 const marks = [Date.now()];
 await wait(12_000);
@@ -105,6 +123,13 @@ const [a, b] = await Promise.all([one, two].map((p) => p.evaluate(() => window.c
 compare('after tuning in later', a, b, marks[0], marks[1]);
 compare('after a skip and a track change', a, b, marks[2], marks[3]);
 compare('after pausing one device', a, b, marks[4], marks[5]);
+for (const [name, page] of [['first', one], ['second', two]]) {
+  const { speedChanges, seeks } = await page.evaluate(() => ({ speedChanges: window.speedChanges, seeks: window.seeks }));
+  const count = (list) => list.filter((t) => t >= marks[0] && t < marks[3]).length;
+  const ok = count(speedChanges) <= MAX_SPEED_CHANGES && count(seeks) <= MAX_SEEKS;
+  console.log(`${ok ? 'ok    ' : 'FAILED'} smooth on the ${name} device: ${count(speedChanges)} speed changes, ${count(seeks)} jumps in ${Math.round((marks[3] - marks[0]) / 1000)} s`);
+  if (!ok) process.exitCode = 1;
+}
 console.log('page says:', await two.textContent('#channel-sync'));
 await Promise.all(browsers.map((x) => x.close()));
 server.closeAllConnections();
