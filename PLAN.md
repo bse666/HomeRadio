@@ -153,7 +153,11 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
   vorab erzeugt. MP3 wird umgepackt; kann der Browser das nicht, AAC. FLAC und M4A unverändert.
   Umpacken dauert unter 1 s; AAC muss neu kodiert werden, dort startet der erste Titel erst nach einigen Sekunden.
 - **`public/sync.js`** (reine Logik, getestet): Uhr-Abgleich über `GET /api/time` (8 Messungen, die schnellste zählt, jede Minute
-  erneut). Alle 250 ms Soll/Ist vergleichen: unter 5 ms nichts, bis 250 ms Tempo höchstens ±1 %, darüber springen.
+  erneut). Alle 250 ms Soll/Ist vergleichen, Median aus 8 Werten.
+  Jede Tempoänderung und jeder Sprung kann hörbar sein (Verdacht: Aussetzer auf dem iPhone, v0.10.0), deshalb (seit v0.10.1, Svens Vorschlag) nur
+  einmal je Titelstart einregeln und dann laufen lassen: beim Start ab 20 ms, im laufenden Titel erst ab 100 ms, jeweils mit festem Tempo
+  (±0,5 %, ab 100 ms ±1 %), bis der Fehler weg ist; Sprung erst ab 500 ms und höchstens alle 30 s, nur direkt nach dem
+  Einschalten schon ab 100 ms. Eine neue Uhr-Messung zählt nur, wenn sie genauer ist als der Unterschied.
 - **`public/channel-player.js`**: zwei `<audio>`-Elemente im Wechsel, startet den nächsten Titel vorab geladen auf die Millisekunde und lernt dabei
   die Startverzögerung des Geräts. Ohne Web Audio, deshalb zeigt die Visualisierung auf Sendern eine simulierte Animation.
 - **Verteilung**: vorhandene Server-Sent Events, kein WebSocket nötig, weil das Programm im Voraus bekannt ist. Das spielende
@@ -192,7 +196,8 @@ Netzlatenz; gemessen am tatsächlich dekodierten Ton, Klick je Sekunde):
 1. **Testversion (v0.10.0)**, gebaut: Tab „Sender“ mit automatisch vorgeschlagenen Genre-Sendern, einfaches Formular (Name, Nummer, Genres,
    Künstler, Jahre, Reihenfolge), Einschalten/Umschalten/Pause, gemeinsames Weiter, Synchronanzeige (Abweichung in ms), Regler „Versatz“,
    Cover über `/now`. Warteschlange, DJ-Pult, Radio und AirPlay bleiben unverändert daneben. Titelwechsel ohne Überblenden.
-   - Die CI prüft: zwei Browser liegen unter 50 ms auseinander, auch nach Weiter und Pause. Offen: auf Svens Geräten
+   - Die CI prüft: zwei Browser liegen unter 50 ms auseinander, auch nach Weiter und Pause, und regeln selten nach, auch bei
+     verrauschter Positionsanzeige (±15 ms). Offen: auf Svens Geräten
      30 min ohne hörbares Auseinanderlaufen, inklusive gesperrtem iPhone.
 2. **Volle Konfiguration**: verschachtelte Regeln, Zeitblöcke, Vorlagen, Gewichtung, Vorschau, Programmübersicht, Überblenden im Programm.
    DJ-Pult und Party je Sender, die heutige Warteschlange wird ein Sender vom Typ `dj`.
